@@ -3,6 +3,9 @@
 An unofficial mod for **DragonSword Awakening** (Steam, Windows) that lets your character climb walls and steep slopes
 on foot, at the cost of stamina, without a familiar.
 
+Climbing is fully procedural: there are no pre-made climbing clips. Hands and feet find real holds on the rock, and the body
+moves from there, fitted to each character's proportions.
+
 Not affiliated with the game's developer or publisher. Use at your own risk; back up your save before installing.
 
 **Status: released, still being polished.** Climbing works in game. Not every character has been checked there yet, mostly for how
@@ -20,8 +23,7 @@ To uninstall, delete the `FreeClimb` folder in `DS\Binaries\Win64\ue4ss\Mods` an
 ## Features
 
 - **Hands and feet hold on.** A planted hand or foot stays where it was put until it's moved to a new hold, and the
-  body follows from there. There are no canned climbing animations: every move is worked out from the rock in front
-  of the character.
+  body follows from there. Every move is worked out from the rock in front of the character.
 - **Fits each character.** Steps and posture are measured in the character's own arm and leg lengths.
 - **Slopes, overhangs, ledges and corners.** From slopes just too steep to walk, through vertical walls, to overhangs
   of up to 130 degrees from level ground, and over the top onto level ground.
