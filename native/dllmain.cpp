@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.83"
+#define FREECLIMB_VERSION "0.84"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -154,6 +154,7 @@ namespace
         {"Sheathe", 1},            // 1: put a drawn weapon away when a climb starts
         {"BenchPlan", 0},          // test bench: 0 every direction, 1 to the top, 2 jumps, 3 stop and go, 4 hang still for a minute
         {"BenchCam", 0},           // test bench: degrees the camera is turned from looking straight at the wall
+        {"BenchKeys", 0},          // test: 1 also tells the game about the bench's stick, as real keys do
         {"BenchRide", 0},          // test: 1 calls the familiar 2 s into the next climb, and gets off it 5 s later
         {"BenchGo", 0},            // test bench: set to 1 (F11, or a file named bench.go in the mod folder) to run it
         {"LegSolver", 1},          // 1 legs through the full-body leg rig (one-way knees), 0 the older two-bone IK
@@ -300,7 +301,7 @@ namespace
 
         int engine_viewport = -1;
         int char_movement = -1, char_capsule = -1, pawn_controller = -1;
-        int cmc_mode = -1, cmc_custom = -1, cmc_velocity = -1, cmc_walkable_z = -1;
+        int cmc_mode = -1, cmc_custom = -1, cmc_velocity = -1, cmc_walkable_z = -1, cmc_accel = -1;
         // The game's slope speed limits (UDBaseCharacterMovementComponent); optional.
         int limit_enable = -1, limit_angle[3] = {-1, -1, -1}, limit_up[3] = {-1, -1, -1};
         int pc_stamina = -1;
@@ -394,6 +395,7 @@ namespace
         G.cmc_mode = need_offset(cmc, STR("MovementMode"));
         G.cmc_custom = need_offset(cmc, STR("CustomMovementMode"));
         G.cmc_velocity = need_offset(cmc, STR("Velocity"));
+        G.cmc_accel = need_offset(cmc, STR("MaxAcceleration"));
         G.cmc_walkable_z = need_offset(cmc, STR("WalkableFloorZ"));
         if (auto base_cmc = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/DS.DBaseCharacterMovementComponent")))
         {
@@ -2821,6 +2823,7 @@ namespace
     }
 
     // Before the climb logic: replace the input with the script's
+    auto film_walk(Frame& f) -> void;
     auto bench_input(Frame& f, double dt) -> void
     {
         if (CFG(BenchGo) != 0 && !B.on)
@@ -2881,7 +2884,8 @@ namespace
             // not on a wall yet: walk forward (camera forward) into one, for up to 3 s
             f.fwd = 1, f.right = 0;
             f.wish = B.walk_dir;
-            slide(f.ch, f.wish * (300 * dt));     // fake input doesn't move the character: walk it ourselves
+            if (CFG(BenchKeys) != 0) film_walk(f);
+            else slide(f.ch, f.wish * (300 * dt));     // fake input doesn't move the character: walk it ourselves
             if ((B.grab_t += dt) > 6) bench_stop("no wall to grab in front");
             return;
         }
@@ -2890,7 +2894,10 @@ namespace
         double t = B.t;
         for (auto& sg : bench_plan())
         {
-            if (t < sg.secs) { f.fwd = sg.fwd, f.right = sg.right; f.jump = sg.jump && t <= dt, f.drop = false; return; }
+            if (t < sg.secs)
+            {
+                if (CFG(BenchKeys) != 0) f.wish = B.walk_dir * sg.fwd + V3{-B.walk_dir.y, B.walk_dir.x, 0} * sg.right, film_walk(f);
+                f.fwd = sg.fwd, f.right = sg.right; f.jump = sg.jump && t <= dt, f.drop = false; return; }
             t -= sg.secs;
         }
         bench_stop("done");
@@ -3036,6 +3043,76 @@ namespace
 #include "cloth.h"
 #include "film.h"
 
+    // ------------------------------------------------------------------ no running on the spot under the climb
+    // The game gets the movement keys too. On a wall they don't move the character, but its own pose runs all the same: the soft
+    // parts of the body shake with it and the steps are heard. It runs when the movement component accelerates.
+    struct { FWeakObjectPtr cmc; float normal = 0; bool on = false; } A0;
+    auto still_stop() -> void
+    {
+        if (!A0.on) return;
+        A0.on = false;
+        if (UObject* o = A0.cmc.Get(); o && at<float>(o, G.cmc_accel) == 0) at<float>(o, G.cmc_accel) = A0.normal;
+    }
+    auto still_tick(Frame& f) -> void
+    {
+        if (A0.on && (C.state == State::Idle || A0.cmc.Get() != f.cmc)) still_stop();
+        if (C.state == State::Idle || G.cmc_accel < 0) return;
+        float& a = at<float>(f.cmc, G.cmc_accel);
+        if (!A0.on) A0.cmc = FWeakObjectPtr(f.cmc), A0.on = true, A0.normal = a;
+        else if (a != 0) A0.normal = a;                 // the game has set it since
+        a = 0;
+    }
+
+    // ------------------------------------------------------------------ what the game's own pose does under the climb (debug)
+    struct { double lo[3]{}, hi[3]{}; int n = 0; int input = -2, thigh = -1; UObject* inst{}; } U;
+    auto under_tick(Frame& f) -> void
+    {
+        if (CFG(Debug) == 0 || C.state == State::Idle || !K.inst) return;
+        UObject* mesh = at<UObject*>(f.ch, G.char_mesh);
+        if (!mesh) return;
+        if (U.inst != K.inst)
+        {
+            U = {}, U.inst = K.inst;
+            for (FProperty* p : K.inst->GetClassPrivate()->ForEachPropertyInChain())
+            {
+                auto* sp = CastField<FStructProperty>(p);
+                if (!sp || !sp->GetStruct() || sp->GetStruct()->GetName() != STR("AnimNode_LinkedInputPose")) continue;
+                int o = offset_ci(sp->GetStruct(), STR("InputPose"));
+                if (o >= 0) U.input = p->GetOffset_Internal() + o + 16;
+            }
+            Call count(G.num_bones);
+            count.run(mesh);
+            for (int i = 0, n = count.p<int32_t>(STR("ReturnValue")); i < n; ++i)
+            {
+                Call b(G.bone_name);
+                b.p<int32_t>(STR("BoneIndex")) = i;
+                b.run(mesh);
+                if (ik_lower(b.p<FName>(STR("ReturnValue")).ToString()) == L"thigh_l") U.thigh = i;
+            }
+        }
+        if (U.input < 0 || U.thigh < 0) return;
+        ClothArray local = at<ClothArray>(K.inst, U.input);
+        if (!local.data || local.num <= U.thigh) return;
+        const XForm& t = *reinterpret_cast<const XForm*>(local.data + static_cast<size_t>(U.thigh) * sizeof(XForm));
+        hold::V v = hold::turn({t.qx, t.qy, t.qz, t.qw}, {57.3, 0, 0});
+        for (int k = 0; k < 3; ++k) U.lo[k] = U.n ? std::min(U.lo[k], v[k]) : v[k], U.hi[k] = U.n ? std::max(U.hi[k], v[k]) : v[k];
+        ++U.n;
+    }
+    auto under_said(Frame& f) -> std::string
+    {
+        UObject* ai = anim_instance(f.ch);
+        if (!ai) return "";
+        auto num = [&](const wchar_t* n) { int o = offset_ci(ai->GetClassPrivate(), n); return o >= 0 ? at<float>(ai, o) : -1.f; };
+        double swing = 0;
+        for (int k = 0; k < 3; ++k) swing = std::max(swing, U.hi[k] - U.lo[k]);
+        char buf[200];
+        int ms = offset_ci(f.cmc->GetClassPrivate(), STR("CurMoveState"));
+        snprintf(buf, sizeof buf, "underneath: thigh swings %.0f deg, speed %.0f, acceleration %.0f, stick %.2f,%.2f, move state %d, velocity %.0f", swing, num(STR("Speed")), num(STR("Acceleration")),
+                 num(STR("AxisValueFoward")), num(STR("AxisValueRight")), ms >= 0 ? at<uint8_t>(f.cmc, ms) : -1, len(at<V3>(f.cmc, G.cmc_velocity)));
+        U.n = 0;
+        return buf;
+    }
+
     // ------------------------------------------------------------------ the character isn't the one being played any more
     // On a familiar the player's pawn is the familiar, after a switch it's another character. Neither passes through
     // end_climb, and the character left behind stays in the world (it's the rider), so it must get its bones, its capsule
@@ -3043,6 +3120,7 @@ namespace
     auto leave_character(double dt, bool at_once) -> void
     {
         cloth_stop();
+        still_stop();
         UObject* old = C.ref.Get();
         if (C.state != State::Idle)
         {
@@ -3233,6 +3311,8 @@ namespace
         quiet_climb(f);
         sheathe(f, dt);
         cloth_tick(f, dt);
+        still_tick(f);
+        under_tick(f);
         ik_tick(f);
         ik_climb(f, dt);
         hold_pose(f, dt);
@@ -3266,6 +3346,7 @@ namespace
                      g_max_wall_z, C.progress * 100, C.block_z);
             C.block_z = 2;
             log(buf);
+            if (C.state != State::Idle) log(under_said(f));
             if (H.frames > 0 && H.rock)
             {
                 snprintf(buf, sizeof buf, "hold climbing: %.2f ms looking, %.2f ms solving per frame over %d; %zu places known, %d traces so far, strain %.2f",

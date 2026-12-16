@@ -65,9 +65,11 @@ when you switch to a character. A few characters have such tweaks built in; your
 
 ## Known gaps
 
-- Fingers don't grip; they keep the pose of the game's own animation.
-- Attacking and dodging aren't blocked while climbing.
-- Invisible walls can be climbed.
+- Cloth isn't right on every character yet: capes and skirts can swing too much or clip through the body.
+  [CHARACTERS.md](CHARACTERS.md) tracks who has been checked.
+- The running sound still plays while climbing.
+- In some places you can climb thin air. The collision of some of the game's objects doesn't seem to match how they look,
+  as they were never meant to be climbed.
 - Ledges still jolt some characters.
 
 ## Build

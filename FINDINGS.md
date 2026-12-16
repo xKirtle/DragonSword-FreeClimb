@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.83**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.84**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello, Dana and Roxy (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
@@ -498,7 +498,8 @@ gives Free Climb's frames by name: `cdb -z UEMinidump.dmp -y <build dir> -c ".ec
 - **Shins in the rock:** on bumpy rock a shin can pass into it. A trace along each leg could pull it back.
 
 **Release**
-- Decide what climbing does with attacks and dodges: block them, or end the climb.
+- ~~Decide what climbing does with attacks and dodges~~ They don't happen on the wall (the user, v0.83).
+- The running sound still played while climbing (the user, v0.83). Should be gone with v0.84; not confirmed by ear yet.
 - Invisible walls (BlockingVolume is WorldStatic) and things that shouldn't be climbable.
 - Use the game's key bindings instead of the fixed X / B.
 - Install without `-DebugKeys`, and package a release zip like the other mods. Check first that the pak may be shared:
@@ -757,9 +758,18 @@ pose hides the animation.
   same KawaiiPhysics as cloth, so it got a cape's gravity and swung up to 23 degrees (280 a second) as the leg turned. Bones with `shake` in their name are now left as the
   game has them: under 3 degrees for 99% of a climb. These bones turn in place, so their position shows nothing; the bench records how they turn. The hips
   (`Bone_hip_L/R`) jiggled for the same reason, up to 47 degrees. Roxy has no real cloth, only soft parts and hair, so the cloth changes are off for
-  Roxy (`kCharacters` in `hold_mode.h`): hips under 1 degree. The user confirmed it.
+  Roxy (`kCharacters` in `hold_mode.h`): hips under 1 degree on the bench. In play some wiggle was
+  left: see the next point but one.
 - **Climbing on after the key was let go (v0.83).** Seen by the user, not reproduced. The solver stops within about half a second, so the key must still have
   counted as held; the likely way is a menu or message taking the keyboard as the key comes up. A key now counts only if Windows has it down too, and
   `UE4SS.log` says `input: the game takes A for held, but it isn't` when that happens.
+- **The game's pose ran on the spot under the climb (v0.84, `still_tick`).** The movement keys reach the game too. Nothing moved, as the movement mode is
+  None, but the movement component still accelerated, so `CurMoveState` was 3 (running) and the hidden thighs swung 70 degrees. All cloth and soft parts
+  are simulated on that pose: Roxy's thighs shook at about 340 degrees a second on average. While climbing the mod now keeps `MaxAcceleration` at 0 and
+  puts it back after: about 7 a second. Walking after a climb is fine (the user). It should also silence the footsteps. The bench had missed all this, as
+  its stick was only in the mod: `BenchKeys = 1` passes it on to the game (it stays on until set to 0). The log shows the hidden pose every second
+  (`underneath: thigh swings ...`). Cloth measured on the bench before v0.84 was on a pose standing still.
+- **A crash while loading (2026-12-16 20:30), not Free Climb:** again in UE4SS's Lua side on a loading thread, no Free Climb frame in the trace. Of the
+  mods that were on, only Auto Clear registers a hook itself.
 - Open: hanging still beside a corner, the body can go on trembling (a few cm, 1 stop in 15 in `run.sh stop`; v0.82 too). No hand or foot moves.
 - A `settings.txt` from an older version keeps that version's normal values, as it has them all written out: delete it to get the new ones.

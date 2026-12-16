@@ -1,6 +1,6 @@
 # Characters
 
-How far each character has been checked. Last change: v0.83.
+How far each character has been checked. Last change: v0.84.
 
 Climbing itself is worked out from each character's own arm and leg lengths, so it should suit everyone without tweaks: in
 the offline tests all 40 climb walls, slopes and overhangs, go round corners and get over every ledge. Cloth is different.
@@ -16,13 +16,13 @@ It depends on what each character wears and how the game set it up, so that is w
 | Alex | ⬜ | ⬜ | coat, skirt | – |  |
 | Aria | ⬜ | ⬜ | skirt | – |  |
 | Aruru | ⬜ | ⬜ | cloak, neck and shoulder cloaks, skirt, tail | – |  |
-| Astria | ⬜ | ⬜ | quiver | chest, hips, thighs, calves |  |
+| Astria | 🟡 | 🟡 | quiver | chest, hips, thighs, calves | The thighs are fine in game (v0.83); the rest still to be looked at |
 | Awaken Lute | ⬜ | ⬜ | cape, wings, skirt | – | Offline: the right forearm twists too far in one kind of jump |
 | Batz | ⬜ | ⬜ | skirt, tail | – |  |
 | Cassius | ⬜ | ⬜ | manteau, fur, skirt | – |  |
 | Castella | ⬜ | ⬜ | cape | chest |  |
 | Cerese | 🟡 | 🟡 | arm capes, cape, skirt, chains | chest, hips, thighs, calves | Built-in tweaks for the arm capes and the front of the skirt. The cape clips slightly through the hips; fine for now |
-| Charlotte | ⬜ | ⬜ | cape, hood, arm ribbons | chest, hips, thighs, calves |  |
+| Charlotte | 🟡 | 🟡 | cape, hood, arm ribbons | chest, hips, thighs, calves | The thighs are fine in game (v0.83); the rest still to be looked at |
 | Dana | 🟡 | 🟡 | skirt, straps, bottle | – | Climbing looked at in earlier versions, not since the bigger moves of v0.82 |
 | Elize | ⬜ | ⬜ | arm and hip cloth, chains | – |  |
 | Ewald | ⬜ | ⬜ | capes, layered skirt | – |  |
@@ -40,9 +40,9 @@ It depends on what each character wears and how the game set it up, so that is w
 | Lyn | ⬜ | ⬜ | skirt, fur, jewelry | chest | Offline: rougher than most going up (3.7 g) |
 | Onette | ⬜ | ⬜ | manteau, skirt, ribbons | chest |  |
 | Othello | ✅ | 🟡 | cape, fur, skirt | – | Cloth better than the game's, not perfect. Most of the test climbs are with Othello |
-| Reina | ⬜ | ⬜ | cape, skirt | chest, hips, thighs, calves |  |
+| Reina | 🟡 | 🟡 | cape, skirt | chest, hips, thighs, calves | The thighs are fine in game (v0.83); the rest still to be looked at |
 | Ropie | ⬜ | ⬜ | sleeves, skirt, beard | – |  |
-| Roxy | ✅ | ✅ | none | chest, hips, thighs | Cloth changes off: there's no loose cloth, and they made the hips and thighs jiggle |
+| Roxy | ✅ | ✅ | none | chest, hips, thighs | Cloth changes off: there's no loose cloth, and they made the hips and thighs jiggle. v0.84 stopped most of the wiggle that was left |
 | Rubens | ⬜ | ⬜ | cape, skirt | – | Offline: a hard jolt at one corner (30 g) |
 | Ryza | ⬜ | ⬜ | cape, shoulder cloth, skirt | chest |  |
 | Sabrina | ⬜ | ⬜ | skirt, ribbons, bag | chest |  |
@@ -53,6 +53,9 @@ It depends on what each character wears and how the game set it up, so that is w
 | Viola | ⬜ | ⬜ | skirt, small wings | chest |  |
 | Ysera | ⬜ | ⬜ | sleeves, skirt, apron | chest |  |
 
+Until v0.84 all cloth also shook along with a hidden running animation whenever a movement key was held. Anything seen
+before that is worth another look.
+
 "Loose cloth" and "Soft body parts" come from the bones in each character's skeleton. That covers all their outfits, so not
 everything listed is there in every outfit. Hair and small ornaments are left out. Some of these characters may not be playable.
 
@@ -61,8 +64,12 @@ everything listed is there in every outfit. Hair and small ornaments are left ou
 The cloth changes pull on soft body parts as if they were a cape. Thighs (and any other bone with `shake` in its name) are
 already left alone for everyone. The hips are only for Roxy, as that turned the cloth changes off altogether.
 
-- [ ] Astria, Cerese, Charlotte and Reina have hip bones like Roxy's; for most of them probably only with a swimsuit
-- [ ] The chest of the characters listed above is still treated as cloth
+- [x] Thighs of Astria, Charlotte and Reina: fine in game
+- [ ] Hips of Astria, Cerese, Charlotte and Reina: they have the same bones as Roxy, for most of them probably only used with a
+  swimsuit
+- [ ] Chest: still treated as cloth for everyone but Roxy
+
+These are done one character at a time, as each gets polished.
 
 ## Checking a character
 
