@@ -61,6 +61,8 @@ file. Cloth settings can also be for part of the cloth, by a word in the names o
 Everything not listed there stays as it is for everyone. `UE4SS.log` says which name to use (`settings for [Cerese]`)
 when you switch to a character. A few characters have such tweaks built in; your own lines go before those.
 
+[CHARACTERS.md](CHARACTERS.md) lists which characters have been checked in game, and what is left to do.
+
 ## Known gaps
 
 - Fingers don't grip; they keep the pose of the game's own animation.
