@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.79**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.80**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello and Dana (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
@@ -733,3 +733,12 @@ pose hides the animation.
   hips stay off the rock and the feet wait. On average over all characters the knees were 11 degrees wider than in the poses around them, now 0.3.
   The landing pose is also settled for a second instead of a third of one: after a sideways jump the knees used to turn on for half a second.
 - `LeapTime = 6` in `tune.txt` shows a jump in slow motion. It keeps that value until the game restarts or it's set back to 0.9.
+
+- **Scenarios for recording (v0.80, `native/film.h`, `tools/film/README.md`).** Found on the way: the HUD is the `UserWidget`s with
+  `IsInViewport()`; `SetRenderOpacity(0)` hides them. The sky shows `DsNewSkyActor_BP_C.TimeOfDay` (seconds) when `PlayTime` is off and
+  `UseLocalTimeOfDay` on: looks only, the world's time isn't touched. `DsPlayerController:ServerSwitchPC(slot)` switches character.
+  Never capture the game with ffmpeg's `gfxcapture`: the graphics driver failed as ffmpeg ended, twice, and the game crashed with it.
+- **Replaying a recorded climb with another character.** Playing the input back isn't enough: jumps go by leg length, so Othello lands above where
+  Dana did. The recording has the path too. The replay steers back to it, its clock waits for a character that's behind and runs faster for one
+  ahead, and a jump always goes with the stick as recorded: a correction downwards at that moment made it a jump off the wall. Dana replayed within
+  14 cm on the wall, Othello within 93 cm just after jumps.

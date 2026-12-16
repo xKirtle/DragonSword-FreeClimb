@@ -57,3 +57,9 @@ if (Test-Path $pak) {
 } else {
   Write-Warning "No animation pak in $AnimDir (run tools\anim\build.ps1): climbing runs without animation"
 }
+
+# The recording scenarios and their keys (tools\film\README.md): only with -DebugKeys. Scenes saved in the game stay.
+if ($DebugKeys) {
+  New-Item -ItemType Directory -Force (Join-Path $dst 'film\scenes') | Out-Null
+  Copy-Item (Join-Path $PSScriptRoot 'film\scenes\*.txt') (Join-Path $dst 'film\scenes') -Force
+}

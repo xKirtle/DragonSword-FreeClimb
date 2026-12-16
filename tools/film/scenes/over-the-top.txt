@@ -1,0 +1,10 @@
+# up a wall and over its edge onto the grass
+at = 110376 79309 6357 -8.5
+time = 16.5
+before = 0.5 1 0
+go = 6.5 1 0
+go = 1.8 0 0
+cam = 0 60 -2 500 20 60
+cam = 3 60 2 480 20 60
+cam = 5.5 62 12 460 20 60
+cam = 8.3 50 12 440 20 60

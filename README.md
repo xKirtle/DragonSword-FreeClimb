@@ -92,7 +92,7 @@ delete the `FreeClimb` folder in `ue4ss\Mods` and `zz_FreeClimb-WindowsClient_P.
 - `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump` or `rock`).
 - `prototype/`: the climbing in a browser page, with sliders, slopes, ledges and corners. Serve the folder with
   `python -m http.server --directory prototype` and open it.
-- `tools/`: install script, animation pipeline and in-game test bench.
+- `tools/`: install script, animation pipeline, in-game test bench, and scenarios for recording (`tools/film`).
 - `research/`: scripts for finding functions in the game's exe.
 - [FINDINGS.md](FINDINGS.md): how it all works and what was learned, dead ends included.
   [DEVELOPMENT.md](DEVELOPMENT.md) has older notes.

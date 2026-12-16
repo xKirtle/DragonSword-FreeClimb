@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.79"
+#define FREECLIMB_VERSION "0.80"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -3005,6 +3005,7 @@ namespace
     }
 
 #include "cloth.h"
+#include "film.h"
 
     // ------------------------------------------------------------------ the character isn't the one being played any more
     // On a familiar the player's pawn is the familiar, after a switch it's another character. Neither passes through
@@ -3180,6 +3181,7 @@ namespace
         read_input(f);
         bench_tune(dt);
         bench_input(f, dt);
+        film_input(f, dt);
         bench_bones(f);
         f.loc = location(f.ch);
         f.radius = float_call(G.capsule_radius, f.capsule);
@@ -3206,6 +3208,7 @@ namespace
         ik_climb(f, dt);
         hold_pose(f, dt);
         bench_record(f);
+        film_camera(f, dt);
         if (CFG(Debug) != 0) dump_skeleton(f.ch);
         static bool bands_logged = false;
         if (CFG(Debug) != 0 && !bands_logged && G.limit_enable >= 0)
