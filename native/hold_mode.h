@@ -23,6 +23,7 @@ struct HoldState
     hold::Body body, from;                  // as shown, in the world; as it was when the jump began
     double alpha = 0;                       // how much of the pose shows
     bool shown = false;                     // the bones' alphas aren't zero
+    bool left = false;                      // fading on a character that isn't played any more
     UObject* inst{};                        // ... in this instance
     V3 at;                                  // the actor, smoothed
     V3 left_at;                             // the actor where the climb ended

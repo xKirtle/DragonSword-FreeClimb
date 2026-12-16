@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.71"
+#define FREECLIMB_VERSION "0.73"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -144,8 +144,10 @@ namespace
         {"GaitHandLift", 8},       // cm a hand comes off the rock while it moves
         {"GaitFootLift", 10},      // cm a foot comes off the rock while it moves
         {"GaitSettle", 12},        // cm off its rest spot a limb may be when still before it re-places
+        {"Sheathe", 1},            // 1: put a drawn weapon away when a climb starts
         {"BenchPlan", 0},          // test bench: 0 every direction, 1 to the top, 2 jumps, 3 stop and go, 4 hang still for a minute
         {"BenchCam", 0},           // test bench: degrees the camera is turned from looking straight at the wall
+        {"BenchRide", 0},          // test: 1 calls the familiar 2 s into the next climb, and gets off it 5 s later
         {"BenchGo", 0},            // test bench: set to 1 (F11, or a file named bench.go in the mod folder) to run it
         {"LegSolver", 1},          // 1 legs through the full-body leg rig (one-way knees), 0 the older two-bone IK
         {"KneeMode", 0},           // 0 aim from the animation's knee, 1 above the leg's middle, 2 no leg IK, 3 KneeSplay
@@ -305,6 +307,10 @@ namespace
         bool anim_ok = false;
         int char_mesh = -1, seq_length = -1;
         int motion_data = -1, motion_wait = -1;
+        int ch_action = -1;
+        // weapons (optional): which one hangs where, now and out of combat
+        int ch_weapons = -1, ch_weapon_tags = -1, weapon_now = -1, weapons_rest = -1;
+        int wd_id = -1, wd_socket = -1, wd_hide = -1, wd_size = 0;
         Fn active_montage;
         Fn get_anim_instance, play_slot, montage_set_position, montage_set_rate, montage_stop, montage_is_playing;
         Fn num_bones, bone_name, parent_bone, ref_pose, load_asset, actor_forward, set_disable_pp, comp_to_world;
@@ -389,6 +395,16 @@ namespace
         G.pc_stamina = need_offset(G.ds_player_controller, STR("StaminaComponent"));
         // (optional: without these the idle animations play on while climbing)
         G.motion_data = offset_in(G.player_character, STR("MotionDataAsset"));
+        G.ch_action = offset_in(G.player_character, STR("ActionComponent"));
+        G.ch_weapons = offset_in(G.player_character, STR("CharacterWeaponMap"));
+        G.ch_weapon_tags = offset_in(G.player_character, STR("WeaponTagDataAsset"));
+        if (auto c = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/DS.DsWeaponActor"))) G.weapon_now = offset_in(c, STR("CurWeaponData"));
+        if (auto c = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/DS.DsWeaponTagDataAsset"))) G.weapons_rest = offset_in(c, STR("WeaponData_NoneCombat"));
+        if (auto d = UObjectGlobals::StaticFindObject<UScriptStruct*>(nullptr, nullptr, STR("/Script/DS.DsWeaponData")))
+        {
+            G.wd_id = offset_in(d, STR("WeaponID")), G.wd_socket = offset_in(d, STR("AttachSocket")), G.wd_hide = offset_in(d, STR("bHide"));
+            G.wd_size = d->GetStructureSize();
+        }
         if (auto motions = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/DS.DsMotionDataAsset")))
             G.motion_wait = offset_in(motions, STR("WorldMotionWaitTime"));
         if (auto f = UObjectGlobals::StaticFindObject<UFunction*>(nullptr, nullptr, STR("/Script/Engine.AnimInstance:GetCurrentActiveMontage")); f)
@@ -619,6 +635,7 @@ namespace
         uint8_t climb_state = 0;   // != 0: the state the character must have while it climbs
         uint8_t game_last = 0;     // last state the game tried to set for the character
         int swapped = 0;
+        FWeakObjectPtr comp;       // the stamina component it was set on
     } R;
 
     auto state_hook(UObject* comp, UObject* character, uint8_t state) -> uint64_t
@@ -640,6 +657,7 @@ namespace
     {
         if (!pool_on() || !g_state_detour) return;
         R.climb_state = state;
+        if (st.valid()) R.comp = FWeakObjectPtr(st.comp);
         if (st.valid() && at<uint8_t>(st.comp, G.st_state) != state) set_state_now(st.comp, character, state);
     }
 
@@ -693,6 +711,31 @@ namespace
         g_state_status = buf;
     }
 
+    // ------------------------------------------------------------------ the game's actions
+    // bool ForcePlayAction(UDsCharacterActionComponent*, const FDsActionSetTagContainer& {category, action}, int index)
+    // The game sheathes a weapon with the action SWAP of the category Default (= out of combat). The one reflected way to
+    // play an action, DETUtil:ETPCPlayActionSet, only looks in the category the character is in, and in combat has no such
+    // action. So this is the function under it, found by its first bytes.
+    using PlayActionFn = bool (*)(UObject*, const FName*, int);
+    PlayActionFn g_play_action = nullptr;
+
+    auto find_play_action() -> void
+    {
+        static const int16_t pat[] = {0x40, 0x53, 0x48, 0x81, 0xEC, 0x60, 0x01, 0x00, 0x00, 0x45, 0x8B, 0xC8, 0x48,
+                                      0x8B, 0xD9, 0x4C, 0x8B, 0xC2, 0x48, 0x8D, 0x94, 0x24, 0xC0, 0x00, 0x00, 0x00};
+        int count = 0;
+        g_play_action = reinterpret_cast<PlayActionFn>(find_pattern(pat, sizeof pat / sizeof pat[0], count));
+        if (!g_play_action) log("ForcePlayAction not found (" + std::to_string(count) + " matches): the weapon isn't put away for a climb");
+    }
+
+    auto play_action(UObject* ch, const wchar_t* category, const wchar_t* action) -> bool
+    {
+        UObject* comp = G.ch_action >= 0 ? at<UObject*>(ch, G.ch_action) : nullptr;
+        if (!g_play_action || !comp) return false;
+        FName tags[2] = {FName(category, FNAME_Add), FName(action, FNAME_Add)};   // FGameplayTag is its name
+        return g_play_action(comp, tags, 0);
+    }
+
     auto stamina_left(const Stamina& s) -> double
     {
         if (!s.valid() || !pool_on()) return 1e9;
@@ -711,6 +754,7 @@ namespace
     {
         State state = State::Idle;
         UObject* character{};      // compared only, never dereferenced once the climb is over
+        FWeakObjectPtr ref;        // the same one, safe to look up later
         V3 normal;                 // wall normal, smoothed
         double hold = 0;           // s pushed into a wall from the ground
         double regrab = 0;         // s until a wall can be grabbed again
@@ -777,6 +821,7 @@ namespace
         UObject* ch{};
         UObject* cls{};          // FC_IK_C for this character, if the pak has one
         UObject* inst{};         // the running post-process instance we bound
+        FWeakObjectPtr ref;      // the same one, safe to look up once the character may be gone
         LimbNode limb[LimbCount];
         PoseNode pose[hold::POSED];
         bool posable = false;    // every bone has its node, and the rest pose was read
@@ -1106,6 +1151,7 @@ namespace
                 return false;
             }
             K.inst = inst;
+            K.ref = FWeakObjectPtr(inst);
             int n = ik_bind(inst);
             read_rest(comp);
             K.posable = K.rest.complete();
@@ -1701,7 +1747,7 @@ namespace
         {
             if (!hold_start(f, h.normal)) return;
             C.state = State::Holding;
-            C.character = f.ch;
+            C.character = f.ch, C.ref = FWeakObjectPtr(f.ch);
             C.normal = norm(h.normal);
             C.jump = C.clear = 0;
             C.prev_jump = C.prev_drop = true;
@@ -1713,7 +1759,7 @@ namespace
             return;
         }
         C.state = State::Climbing;
-        C.character = f.ch;
+        C.character = f.ch, C.ref = FWeakObjectPtr(f.ch);
         C.normal = norm(h.normal);
         if (CFG(ClimbRadius) > 0 && CFG(ClimbRadius) < f.radius && G.set_capsule_radius.f)
         {
@@ -2941,6 +2987,145 @@ namespace
         if (name != Q.played) Q.played = name, log("the game's animation while climbing: " + (name.empty() ? std::string("none") : std::string(name.begin(), name.end())));
     }
 
+    // ------------------------------------------------------------------ the character isn't the one being played any more
+    // On a familiar the player's pawn is the familiar, after a switch it's another character. Neither passes through
+    // end_climb, and the character left behind stays in the world (it's the rider), so it must get its bones, its capsule
+    // and its stamina back here. Called every frame until it has; the pose fades over 0.2 s, or goes at once.
+    auto leave_character(double dt, bool at_once) -> void
+    {
+        UObject* old = C.ref.Get();
+        if (C.state != State::Idle)
+        {
+            if (old)
+            {
+                Frame g;
+                g.ch = old;
+                g.cmc = at<UObject*>(old, G.char_movement);
+                g.capsule = at<UObject*>(old, G.char_capsule);
+                restore_radius(g, false);      // where it is now is the game's business
+                if (C.state != State::Mantling) anim_stop(g, 0.2);
+            }
+            C.orig_radius = 0, C.capsule = nullptr;
+            C.state = State::Idle;
+            C.jump = 0;
+            C.regrab = CFG(RegrabDelay);
+            g_roll = 0;
+            if (CFG(Debug) != 0) log("climb ended: on a familiar, or another character");
+        }
+        if (uint8_t climbing = R.climb_state)
+        {
+            // Stop swapping, and let the game have the state it asked for meanwhile
+            R.climb_state = 0;
+            UObject* comp = R.comp.Get();
+            if (comp && old && R.game_last != 0 && at<uint8_t>(comp, G.st_state) == climbing) set_state_now(comp, old, R.game_last);
+        }
+        H.c.reset(), H.next.reset();
+        H.left = false;
+        if (!K.inst) return;
+        if (K.ref.Get() != K.inst)             // gone, bones and all
+        {
+            K = IKState{};
+            H.inst = nullptr, H.alpha = 0, H.shown = false;
+            return;
+        }
+        if (K.driven || K.weight > 0)
+        {
+            ik_var(K.side_weight_var, 0.0);
+            K.driven = true, K.weight = 0;
+            ik_off();
+        }
+        if (!H.shown || H.inst != K.inst) return;
+        H.alpha = at_once ? 0 : std::max(0.0, H.alpha - dt / 0.22);
+        float a = static_cast<float>(H.alpha * H.alpha * (3 - 2 * H.alpha));
+        for (auto& n : K.pose) if (n.alpha >= 0) at<float>(K.inst, n.alpha) = a;
+        H.shown = H.alpha > 0;
+        H.left = H.shown;
+        if (!H.shown && CFG(Debug) != 0) log("climbing pose taken off the character left behind");
+    }
+
+    // BenchRide = 1 (debug): call the familiar 2 s into the next climb, as the player's key does, and get off 5 s later
+    auto ride_test(UObject* pawn, double dt) -> void
+    {
+        static double t = -1, said = 0;
+        static FWeakObjectPtr pc, rider;
+        static Fn ride;
+        if (CFG(BenchRide) == 0) { t = -1; return; }
+        if (!ride.f) ride.bind(STR("/Script/DS.DsPlayerController:ServerRideVehicle"), {STR("Ride"), STR("bForce"), STR("bDisableRideDirection")});
+        if (!ride.f || !pawn) return;
+        if (t < 0 && C.state == State::Idle) return;
+        if (t < 0) t = said = 0, rider = FWeakObjectPtr(pawn), pc = FWeakObjectPtr(at<UObject*>(pawn, G.pawn_controller));
+        double was = t;
+        t += dt;
+        auto call = [&](bool on) {
+            if (!pc.Get()) return;
+            log(on ? "ride test: get on" : "ride test: get off");
+            Call c(ride);
+            c.p<bool>(STR("Ride")) = on;
+            c.run(pc.Get());
+        };
+        if (was < 2 && t >= 2) call(true);
+        if (was < 7 && t >= 7) call(false);
+        if (t > 1.9 && (said -= dt) <= 0 && rider.Get())
+        {
+            said = t > 2 && t < 2.6 ? 0.05 : 0.5;
+            double top = 0;
+            if (K.inst && K.ref.Get() == K.inst) for (auto& n : K.pose) if (n.alpha >= 0) top = std::max(top, static_cast<double>(at<float>(K.inst, n.alpha)));
+            UObject* comp = R.comp.Get();
+            char b[256];
+            snprintf(b, sizeof b, "ride test %.2f s: pawn %s, climb %d, pose %.2f, swapping to %d, stamina state %d (game asked %d), rider's mode %d", t,
+                     narrow(pawn->GetClassPrivate()->GetName()).c_str(), static_cast<int>(C.state), top, R.climb_state,
+                     comp ? at<uint8_t>(comp, G.st_state) : -1, R.game_last, at<uint8_t>(at<UObject*>(rider.Get(), G.char_movement), G.cmc_mode));
+            log(b);
+        }
+        if (t > 10) CFG(BenchRide) = 0, t = -1, log("ride test: done");
+    }
+
+    // ------------------------------------------------------------------ no weapon in the hand that climbs
+    // After a fight the game keeps the weapon in hand until it's been quiet for a while and the character stands on the
+    // ground, so on a wall it stayed there. A weapon is drawn when it isn't where the character's data puts it out of combat.
+    auto weapon_drawn(UObject* ch) -> bool
+    {
+        if (G.ch_weapons < 0 || G.ch_weapon_tags < 0 || G.weapon_now < 0 || G.weapons_rest < 0 || G.wd_id < 0 || G.wd_socket < 0 || G.wd_hide < 0 || G.wd_size <= 0)
+            return false;
+        UObject* tags = at<UObject*>(ch, G.ch_weapon_tags);
+        if (!tags) return false;
+        struct Array { uint8_t* data; int32_t num, max; };
+        const Array& rest = at<Array>(tags, G.weapons_rest);
+        // TMap<int32, ADsWeaponActor*>: a sparse array of {key, value, hash links}, with a bit per slot in use
+        struct Slot { int32_t key; UObject* weapon; int32_t next, index; };
+        struct Map { Slot* data; int32_t num, max; uint32_t bits[4]; uint32_t* more_bits; int32_t num_bits, max_bits; };
+        const Map& map = at<Map>(ch, G.ch_weapons);
+        const uint32_t* used = map.more_bits ? map.more_bits : map.bits;
+        for (int i = 0; map.data && i < map.num && i < map.num_bits; ++i)
+        {
+            if (!(used[i / 32] >> (i % 32) & 1) || !map.data[i].weapon) continue;
+            uint8_t* now = &at<uint8_t>(map.data[i].weapon, G.weapon_now);
+            for (int k = 0; rest.data && k < rest.num; ++k)
+            {
+                uint8_t* r = rest.data + static_cast<size_t>(k) * G.wd_size;
+                if (at<int32_t>(r, G.wd_id) != at<int32_t>(now, G.wd_id)) continue;
+                if (at<uint64_t>(r, G.wd_socket) != at<uint64_t>(now, G.wd_socket) || (at<bool>(r, G.wd_hide) && !at<bool>(now, G.wd_hide))) return true;
+            }
+        }
+        return false;
+    }
+
+    // While climbing: have the game put it away, as it does after a fight. It takes the weapon off the hand 0.5 s in.
+    // Looked at again later in the climb too (an attack on the wall draws it), but not for ever if it doesn't help.
+    auto sheathe(Frame& f, double dt) -> void
+    {
+        static double wait = 0;
+        static int tries = 0;
+        if (C.state != State::Holding && C.state != State::Climbing) { wait = 0, tries = 0; return; }
+        if (CFG(Sheathe) == 0 || (wait -= dt) > 0) return;
+        wait = 0.25;
+        if (!weapon_drawn(f.ch)) { tries = 0; return; }
+        if (tries >= 3) return;
+        ++tries, wait = 1.5;
+        bool ok = play_action(f.ch, STR("ActionCategory.Default"), STR("ActionSet.SWAP"));
+        if (CFG(Debug) != 0) log(ok ? "weapon drawn: putting it away" : "weapon drawn, but the game didn't put it away");
+    }
+
     auto tick(UEngine* engine, double dt) -> void
     {
         if (g_ready) quiet_wait(std::clamp(dt, 0.0, 0.1));
@@ -2951,11 +3136,7 @@ namespace
         if (C.regrab > 0) C.regrab -= dt;
 
         UObject* viewport = at<UObject*>(engine, G.engine_viewport);
-        if (!viewport)
-        {
-            C.state = State::Idle;
-            return;
-        }
+        if (!viewport) return leave_character(dt, true);
         Frame f;
         {
             Call c(G.get_player_character);
@@ -2963,20 +3144,16 @@ namespace
             c.run(G.statics);
             f.ch = c.p<UObject*>(STR("ReturnValue"));
         }
-        // Mounted, switching, loading: not ours. Drop a climb without touching the old character.
-        if (!f.ch || !f.ch->IsA(G.player_character) || (C.state != State::Idle && f.ch != C.character))
-        {
-            C.state = State::Idle;
-            return;
-        }
+        if (CFG(Debug) != 0) ride_test(f.ch, dt);
+        // Mounted, switching, loading: not ours
+        if (!f.ch || !f.ch->IsA(G.player_character)) return leave_character(dt, false);
+        if (C.state != State::Idle && f.ch != C.character) return leave_character(dt, true);
+        if (H.left) leave_character(dt, true);                             // back on foot before the pose had faded
+        if (K.ch && K.ch != f.ch) leave_character(dt, true), K = IKState{};   // switched as the pose faded
         f.cmc = at<UObject*>(f.ch, G.char_movement);
         f.capsule = at<UObject*>(f.ch, G.char_capsule);
         f.pc = at<UObject*>(f.ch, G.pawn_controller);
-        if (!f.cmc || !f.capsule || !f.pc || !f.pc->IsA(G.player_controller))
-        {
-            C.state = State::Idle;
-            return;
-        }
+        if (!f.cmc || !f.capsule || !f.pc || !f.pc->IsA(G.player_controller)) return leave_character(dt, false);
         f.st = stamina_of(f.pc);
         g_max_wall_z = CFG(MaxWallNormalZ) >= 0 ? CFG(MaxWallNormalZ) : wall_limit(f.cmc);
         read_input(f);
@@ -3002,6 +3179,7 @@ namespace
         }
         R.character = f.ch;
         quiet_climb(f);
+        sheathe(f, dt);
         ik_tick(f);
         ik_climb(f, dt);
         hold_pose(f, dt);
@@ -3134,6 +3312,7 @@ class FreeClimbNative : public CppUserModBase
         log(g_status);
         if (!g_ready) return;
         hook_state();
+        find_play_action();
         log(g_state_status);
         m_callbacks.push_back(Hook::RegisterEngineTickPreCallback([](auto&, UEngine* engine, float dt, bool) { tick(engine, dt); },
                                             {false, false, STR("FreeClimb"), STR("Tick")}));

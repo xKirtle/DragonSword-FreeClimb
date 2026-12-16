@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.71**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.73**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello and Dana; the other characters only offline.
 
@@ -51,8 +51,8 @@ tools\install.ps1 -BuildDir <build dir>\Game__Shipping__Win64          # add -De
 ```
 
 The game must be closed to replace the DLL or the pak. `tools/bench/redeploy.ps1` does build, close, install and
-relaunch in one go (it force-closes the game, which makes the game show a harmless "save file corrupted, loading
-backup" notice on the next start).
+relaunch in one go. `close_game.ps1` asks the game's window to close and only forces it after 30 s: a killed game says
+"the save file is corrupted, so a backup file is being loaded" on the next start.
 
 **Animation pak.** Run `tools/anim/build.ps1` (section 4). Its output lands in `%TEMP%\claude\FreeClimbAnim`, where
 `install.ps1` picks it up. A copy of the last build is in `build_output/`.
@@ -610,5 +610,29 @@ shows as "game asked 26" (`CLIENT_ACTION`). While climbing the mod sets the wait
 property, not the counter, whose offset could move in a game update. The counter runs on during the climb, so the wait is
 restored only once the normal time has passed after it. Tested with Othello: 93 s of hanging without an action, and the
 first idle on the ground 7 s after getting off.
+
+**Calling a familiar from the wall (fixed in v0.72).** The rider sat on the familiar in the climbing pose. On a familiar the
+player's pawn is the familiar, so the mod's tick saw no character of its own and dropped the climb without `end_climb`:
+the modify-bone alphas stayed at 1, and the stamina hook kept turning every state the game set into a climbing one, until
+the next climb ended. Every way of losing the character (familiar, switch, no controller) now goes through
+`leave_character`, which gives back the bones, the capsule and the stamina state. It looks the old character up through
+weak pointers, as it may be gone.
+To replay it: `BenchRide = 1` in `tune.txt` (with `BenchFreeStamina = 0` to see the stamina state too), then start the
+bench with plan 4. It calls `DsPlayerController:ServerRideVehicle` 2 s into the climb and gets off 5 s later. Tested with
+Lute and the stag beetle.
+Switching characters on the wall takes the same path.
+
+**Weapon in hand on the wall (fixed in v0.73, `Sheathe`).** The game puts a weapon away only after it has been quiet for a
+while and with the character on the ground (`0x1445d98d0`, in the character's tick): it plays the action `ActionSet.SWAP`
+of the category `ActionCategory.Default`, which is "out of combat" (`ActionCategory.Combat` is the other one). The mod
+now plays that same action when a climb starts with a weapon drawn; the weapon leaves the hand 0.5 s in, and the climbing
+pose hides the animation.
+- *Drawn* means: a weapon in `CharacterWeaponMap` has another socket in `CurWeaponData` than in the character's
+  `WeaponTagDataAsset.WeaponData_NoneCombat`. For Lute's sword: `Dummy_wp_R_socket` against `Dummy_WP_B01_socket`.
+- The reflected `DETUtil:ETPCPlayActionSet` (first tag `PC.PlayActionSet`) can't do it: it looks in the category the
+  character is in, and Combat has no such action. The function under it takes the category too (`0x1445122a0`, slot 0x618
+  of the action component's vtable). It's found by its first 26 bytes; if an update changes them, the log says so and the
+  weapon stays in hand as before.
+- It's looked at again during the climb, as an attack on the wall draws the weapon; three tries at most, 1.5 s apart.
 
 **Beware:** `Windows.h` defines `far` and `near` as empty macros, which turns variables of that name into syntax errors.
