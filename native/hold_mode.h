@@ -20,7 +20,12 @@ struct HoldState
     double since = 1e9;                     // s since the rock was last looked at
     std::unique_ptr<hold::Climber> c, next; // next: where a climbing jump lands
     double leap = 0;                        // 0..1 of that jump
-    hold::Body body, from;                  // as shown, in the world; as it was when the jump began
+    hold::Leap jump;
+    hold::V way{};                          // the way it goes
+    static constexpr int LOOKING = -1, PLANNED = -2;
+    int plan = 0, plan_frames = 0;          // steps of the landing settled; then LOOKING (Leap::more), then PLANNED
+    double plan_ms = 0;
+    hold::Body body;                        // as shown, in the world
     double alpha = 0;                       // how much of the pose shows
     bool shown = false;                     // the bones' alphas aren't zero
     bool left = false;                      // fading on a character that isn't played any more
@@ -70,7 +75,7 @@ auto quick_trace(UObject* self, const V3& from, const V3& to, V3& point, V3& nor
 }
 
 // Look at the rock around a point, for at most this long
-auto hold_look(UObject* self, const V3& from, double ms) -> void
+auto hold_look(UObject* self, const V3& from, double ms, double radius) -> void
 {
     H.self = self;
     if (!H.rock)
@@ -83,7 +88,7 @@ auto hold_look(UObject* self, const V3& from, double ms) -> void
     if (H.since > 5) H.rock->clear();                       // things may have been loaded or opened since
     H.since = 0;
     double t0 = now_ms();
-    while (!H.rock->look(to_solver(from), 230, 50) && now_ms() - t0 < ms) {}
+    while (!H.rock->look(to_solver(from), radius, 50) && now_ms() - t0 < ms) {}
     H.look_ms += now_ms() - t0;
 }
 
@@ -149,12 +154,12 @@ auto hold_drop(Frame& f, const V3& push, const char* why) -> void
     let_go(f, push, why);
 }
 
-// A climbing jump: the same climber, further along the rock. Both bodies are worked out; in between, one becomes the other.
+// A climbing jump: the same climber, further along the rock. Both bodies are worked out; hold::Leap goes from one to the other.
 auto hold_leap(Frame& f) -> bool
 {
     hold::Climber& c = *H.c;
     double up = std::max(f.fwd, 0.6), size = std::hypot(up, f.right);
-    double far = CFG(ClimbJumpSpeed) * CFG(ClimbJumpTime) * c.G / 100;
+    double far = hold::leapFar(f.right, up, CFG(ClimbJumpSpeed) * CFG(ClimbJumpTime) * c.G / 100, CFG(LeapHeight) * c.G);
     auto path = H.rock->walk(H.rock->onto(c.carrier()), c.dirW({f.right / size, up / size, 0}), far);
     size_t good = 0;
     for (size_t i = 1; i < path.size(); ++i)
@@ -166,8 +171,9 @@ auto hold_leap(Frame& f) -> bool
     }
     if (good * hold::Wall::STEP < 0.35 * c.A) return false;
     H.next = std::make_unique<hold::Climber>(c.rig, g_hold, H.rock.get(), path[good].p);
-    H.from = H.body;
-    H.leap = 0;
+    H.way = hold::sub(path[good].p, path[0].p);
+    H.jump = hold::Leap(H.body, H.way, c.rig, H.rock.get());
+    H.leap = H.plan_ms = 0, H.plan = H.plan_frames = 0;
     return true;
 }
 
@@ -182,8 +188,8 @@ auto hold_tick(Frame& f, double dt) -> void
     if (f.drop) return hold_drop(f, C.normal * 150, "let go");
     if (f.jump && f.fwd < -0.5 && !H.c->topping) return hold_drop(f, C.normal * 450 + kUp * 380, "jumped off");
 
-    hold_look(f.ch, to_ue(H.body.carrier), 1.5);
-    if ((H.forget += dt) > 2) H.forget = 0, H.rock->forget(400);
+    hold_look(f.ch, to_ue(H.body.carrier), 1.5, 400);      // as far as a jump goes, and its hands
+    if ((H.forget += dt) > 2) H.forget = 0, H.rock->forget(600);
     double t0 = now_ms();
     if (f.jump && !H.next && !H.c->topping && stamina_left(f.st) >= CFG(StaminaJump) * 0.5 && hold_leap(f))
         set_climb_state(f.st, f.ch, kActionClimbJump);      // the game charges it once
@@ -191,8 +197,22 @@ auto hold_tick(Frame& f, double dt) -> void
     bool moving = std::hypot(f.fwd, f.right) > 0.15;
     if (H.next)
     {
-        H.leap += dt / 0.45;
-        H.body = hold::between(H.from, hold::bodyOf(*H.next), std::min(1.0, H.leap), H.next->rig);
+        // The rest is worked out during the crouch, a little in every frame: all at once it would be felt
+        double t0 = now_ms();
+        if (H.plan != H.PLANNED)
+        {
+            for (const double most = std::clamp(dt * 250, 2.0, 8.0); H.plan != H.PLANNED && now_ms() - t0 < most;)
+                if (H.plan >= 0)
+                {
+                    if (!hold::settleIn(*H.next, H.plan)) H.jump = hold::Leap(H.jump.from(), hold::bodyOf(*H.next), H.way, H.next->rig, H.rock.get()), H.plan = H.LOOKING;
+                }
+                else if (!H.jump.more()) H.plan = H.PLANNED;
+            H.plan_ms += now_ms() - t0, ++H.plan_frames;
+            if (H.plan == H.PLANNED && CFG(Debug) != 0) log("jump: worked out in " + std::to_string(H.plan_ms) + " ms over " + std::to_string(H.plan_frames) + " frames");
+        }
+        H.leap += dt / std::max(0.2, CFG(LeapTime));
+        if (H.plan != H.PLANNED) H.leap = std::min(H.leap, hold::Leap::CROUCHED);
+        H.body = H.jump.at(H.leap);
         if (H.leap >= 1) H.c = std::move(H.next), H.next.reset();
     }
     else
@@ -284,6 +304,8 @@ auto hold_pose(Frame& f, double dt) -> void
 
 // ---------------------------------------------------------------- settings.txt
 // In the mod's folder, written by the mod itself from the list in solver.h when it isn't there. Read again whenever it's saved.
+// A value comes from the last of these that has one: the normal value, the file's part for everyone, what's built in for the
+// character (below), the file's [Character] part, tune.txt (development).
 struct Option { const char* name; double* value; double normal, min, max; const char* group; const char* help; };
 auto options() -> std::vector<Option>&
 {
@@ -292,9 +314,147 @@ auto options() -> std::vector<Option>&
         v.push_back({"HoldClimbing", &setting("HoldClimbing"), 1, 0, 1, "Mode", "1 = hands and feet stay on their holds, 0 = the older climbing (v0.61). Counts from the next time you grab a wall"});
         hold::Params normal;
         for (auto& s : hold::SETTINGS) v.push_back({s.name, &(g_hold.*s.value), normal.*s.value, s.min, s.max, s.group, s.help});
+        v.push_back({"ClothGravity", &setting("ClothGravity"), 30000, 0, 100000, "Cloth", "How strongly capes and coats hang down while climbing. 0 = leave cloth as the game has it"});
+        v.push_back({"ClothAway", &setting("ClothAway"), 0.5, 0, 2, "Cloth", "How far from the wall they hang. 0 = straight down, 0.5 = 27 degrees off"});
+        v.push_back({"ClothTrail", &setting("ClothTrail"), 1, 0, 1, "Cloth", "1 = cloth lags behind when an arm or leg swings, 0 = it swings round with it"});
+        v.push_back({"ClothCalm", &setting("ClothCalm"), 0, 0, 60, "Cloth", "How quickly swinging cloth settles. 0 = as the game has it, 5 = calmer, 20 = hardly swings"});
         return v;
     }();
     return all;
+}
+
+// Built in: what some characters need, written as in settings.txt
+const char* const kCharacters = R"(
+[Cerese]
+# The corners of the arm capes hang from other cloth, and fluttered
+ClothCalm:cape_u = 40
+ClothGravity:cape_u = 60000
+# The front of the skirt trembled against her legs, even hanging still
+ClothCalm:skirt_f = 40
+ClothGravity:skirt_f = 10000
+)";
+
+struct SettingLine { std::string who; int option; std::string piece; double value; };   // who, piece: lower case; empty: all
+std::vector<SettingLine> g_file_lines, g_tune_lines;
+std::string g_who;                  // the character being played, lower case
+int g_settings_version = 0;         // goes up whenever a value may have changed
+
+auto lower(std::string s) -> std::string
+{
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32;
+    return s;
+}
+
+// The option a name ("Speed", "ClothCalm:cape") is about; only cloth comes in pieces
+auto option_of(const std::string& name) -> int
+{
+    const std::string plain = name.substr(0, name.find(':'));
+    auto& all = options();
+    for (size_t i = 0; i < all.size(); ++i)
+        if (_stricmp(all[i].name, plain.c_str()) == 0) return plain.size() == name.size() || strcmp(all[i].group, "Cloth") == 0 ? static_cast<int>(i) : -1;
+    return -1;
+}
+
+// What's wrong with it goes in `said`. Returns whether there was anything in it.
+auto settings_parse(const std::string& text, std::vector<SettingLine>& out, std::string& said) -> bool
+{
+    auto& all = options();
+    std::string who;
+    int number = 0;
+    size_t at = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;                    // a byte order mark
+    while (at < text.size())
+    {
+        size_t end = std::min(text.find('\n', at), text.size());
+        std::string line = text.substr(at, end - at);
+        at = end + 1, ++number;
+        line = line.substr(0, line.find_first_of("#;\r"));
+        size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        line = line.substr(first, line.find_last_not_of(" \t") + 1 - first);
+        const std::string where = " [line " + std::to_string(number) + ": ";
+        if (line[0] == '[')
+        {
+            size_t close = line.find(']'), a = line.find_first_not_of(" \t", 1), b = close == std::string::npos ? close : line.find_last_not_of(" \t", close - 1);
+            if (close == std::string::npos || a >= close) { said += where + "not understood]", who = "?"; continue; }
+            who = lower(line.substr(a, b + 1 - a));
+            if (who == "everyone") who.clear();
+            continue;
+        }
+        char name[96], rest[64] = "";
+        if (sscanf(line.c_str(), "%95[A-Za-z0-9_:] = %63s", name, rest) != 2) { said += where + "not understood]"; continue; }
+        for (char* q = rest; *q; ++q) if (*q == ',') *q = '.';                        // 0,9 is fine too
+        char* stop = rest;
+        double v = strtod(rest, &stop);
+        int i = option_of(name);
+        if (i < 0) { said += where + "no setting called " + name + "]"; continue; }
+        if (stop == rest || !std::isfinite(v)) { said += where + name + " isn't a number]"; continue; }
+        double in = std::clamp(v, all[i].min, all[i].max);
+        if (in != v) said += where + name + " kept within its range]";
+        const char* piece = strchr(name, ':');
+        out.push_back({who, i, lower(piece ? piece + 1 : ""), in});
+    }
+    return number > 0;
+}
+
+// Every line that counts for the character being played; the last one wins
+template <class F> auto settings_lines(F f) -> void
+{
+    static const std::vector<SettingLine> built_in = [] {
+        std::vector<SettingLine> v;
+        std::string said;
+        settings_parse(kCharacters, v, said);
+        if (!said.empty()) log("built-in character settings:" + said);
+        return v;
+    }();
+    for (auto& l : g_file_lines) if (l.who.empty()) f(l);
+    for (auto& l : built_in) if (l.who == g_who) f(l);
+    for (auto& l : g_file_lines) if (!l.who.empty() && l.who == g_who) f(l);
+    for (auto& l : g_tune_lines) f(l);
+}
+
+// Work out all values again. Returns what changed.
+auto settings_apply() -> std::string
+{
+    auto& all = options();
+    std::vector<double> v;
+    for (auto& o : all) v.push_back(o.normal);
+    settings_lines([&](const SettingLine& l) { if (l.piece.empty()) v[l.option] = l.value; });
+    std::string said;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        if (*all[i].value == v[i]) continue;
+        *all[i].value = v[i];
+        char buf[96];
+        snprintf(buf, sizeof buf, " %s = %g", all[i].name, v[i]);
+        said += buf;
+    }
+    ++g_settings_version;
+    return said;
+}
+
+// A cloth setting for one bone of it: lines for a piece count for the bones with that in their name
+auto setting_of_piece(const char* name, const std::string& bone) -> double
+{
+    const int i = option_of(name);
+    double v = setting(name);
+    settings_lines([&](const SettingLine& l) { if (l.option == i && !l.piece.empty() && bone.find(l.piece) != std::string::npos) v = l.value; });
+    return v;
+}
+
+// Whose settings count. DsPC_Cerese_V2_C is Cerese.
+auto settings_for(UObject* ch) -> void
+{
+    static FName seen{};
+    const FName type = ch->GetClassPrivate()->GetNamePrivate();
+    if (type == seen) return;
+    seen = type;
+    std::string n = narrow(type.ToString());
+    if (n.rfind("DsPC_", 0) == 0) n = n.substr(5);
+    if (n.size() > 2 && n.compare(n.size() - 2, 2, "_C") == 0) n.resize(n.size() - 2);
+    if (size_t v = n.rfind("_V"); v != std::string::npos && v > 0 && n.find_first_not_of("0123456789", v + 2) == std::string::npos) n.resize(v);
+    g_who = lower(n);
+    const std::string said = settings_apply();
+    log("settings for [" + n + "]:" + (said.empty() ? std::string(" as before") : said));
 }
 
 auto settings_file() -> std::wstring { return mod_dir() + L"\\settings.txt"; }
@@ -305,8 +465,18 @@ auto settings_write(const std::vector<bool>& there, bool fresh) -> void
     if (!fh) return log("settings.txt: can't write it");
     if (fresh)
         fprintf(fh, "# Free Climb settings. Edit a number and save: the game picks it up within a second, even while you climb.\n"
-                    "# A # starts a comment. To go back to a normal value, delete its line and restart the game; delete the file to reset everything.\n"
-                    "# Lengths are shares of the character's own arm or leg, so they suit tall and short characters alike.\n");
+                    "# A # starts a comment. To go back to a normal value, delete its line; delete the file to reset everything.\n"
+                    "# Lengths are shares of the character's own arm or leg, so they suit tall and short characters alike.\n"
+                    "#\n"
+                    "# These count for everyone. To change something for one character only, add a part for them at the end:\n"
+                    "#   [Cerese]\n"
+                    "#   Speed = 0.8\n"
+                    "#   ClothCalm = 5\n"
+                    "#   ClothCalm:cape = 10\n"
+                    "# The last line is for part of the cloth: the bones with \"cape\" in their name. UE4SS.log says which name to put\n"
+                    "# in the brackets (\"settings for [...]\") when you switch to a character.\n");
+    else
+        fprintf(fh, "\n[Everyone]\n");                        // the file may end in a character's part
     std::string group;
     auto& all = options();
     for (size_t i = 0; i < all.size(); ++i)
@@ -330,7 +500,8 @@ auto settings_tick(double dt) -> void
     std::vector<bool> there(all.size(), false);
     if (!GetFileAttributesExW(settings_file().c_str(), GetFileExInfoStandard, &a))
     {
-        for (auto& o : all) *o.value = o.normal;
+        g_file_lines.clear();
+        settings_apply();
         settings_write(there, true);
         first = false;
         log("settings.txt written with the normal values");
@@ -341,46 +512,18 @@ auto settings_tick(double dt) -> void
     if (CompareFileTime(&a.ftLastWriteTime, &seen) == 0) return;
     FILE* fh = _wfopen(settings_file().c_str(), L"r");
     if (!fh) return;                                        // the editor still has it: next time
-    std::vector<double> got(all.size());
-    char line[512];
-    std::string said;
-    int lines = 0;
-    while (fgets(line, sizeof line, fh))
-    {
-        ++lines;
-        char name[96], rest[64] = "";
-        char* p = line;
-        if (static_cast<uint8_t>(p[0]) == 0xEF) p += 3;     // a byte order mark
-        while (*p == ' ' || *p == '\t') ++p;
-        if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || !*p) continue;
-        if (sscanf(p, "%95[A-Za-z0-9_] = %63s", name, rest) != 2) { said += " [line " + std::to_string(lines) + " not understood]"; continue; }
-        for (char* q = rest; *q; ++q) if (*q == ',') *q = '.';                        // 0,9 is fine too
-        char* end = rest;
-        double v = strtod(rest, &end);
-        size_t i = 0;
-        while (i < all.size() && _stricmp(all[i].name, name) != 0) ++i;
-        if (i == all.size()) { said += std::string(" [no setting called ") + name + "]"; continue; }
-        if (end == rest || !std::isfinite(v)) { said += std::string(" [") + name + " isn't a number]"; continue; }
-        got[i] = std::clamp(v, all[i].min, all[i].max);
-        if (got[i] != v) said += std::string(" [") + name + " kept within its range]";
-        there[i] = true;
-    }
+    std::string text, said;
+    char part[4096];
+    while (size_t n = fread(part, 1, sizeof part, fh)) text.append(part, n);
     fclose(fh);
-    if (lines == 0) return;                                 // caught halfway through being saved
+    std::vector<SettingLine> lines;
+    if (!settings_parse(text, lines, said)) return;         // caught halfway through being saved
+    g_file_lines = std::move(lines);
     seen = a.ftLastWriteTime;
-    bool missing = false;
-    for (size_t i = 0; i < all.size(); ++i)
-    {
-        missing = missing || !there[i];
-        double v = there[i] ? got[i] : all[i].normal;
-        if (*all[i].value == v) continue;
-        *all[i].value = v;
-        char buf[96];
-        snprintf(buf, sizeof buf, " %s = %g", all[i].name, v);
-        said += buf;
-    }
+    for (auto& l : g_file_lines) if (l.who.empty() && l.piece.empty()) there[l.option] = true;
+    said += settings_apply();
     log("settings.txt read:" + (said.empty() ? std::string(" nothing changed") : said));
-    if (first && missing)                                   // settings added by a newer version
+    if (first && std::find(there.begin(), there.end(), false) != there.end())   // settings added by a newer version
     {
         settings_write(there, false);
         GetFileAttributesExW(settings_file().c_str(), GetFileExInfoStandard, &a);

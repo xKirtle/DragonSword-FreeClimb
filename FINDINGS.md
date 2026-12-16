@@ -4,9 +4,10 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.73**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.79**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
-(`HoldClimbing = 0`). Tested in game on Othello and Dana; the other characters only offline.
+(`HoldClimbing = 0`). Tested in game on Othello and Dana (the cloth on
+Lute, Cerese and Othello); the other characters only offline.
 
 ## Contents
 
@@ -31,7 +32,7 @@ everything about the motion can be set in `settings.txt`. The older animation-le
 | `FreeClimb/Scripts/main.lua` | UE4SS Lua part: the settings table, debug keys, F11 test bench trigger |
 | `native/dllmain.cpp` | The C++ UE4SS mod: climbing, stamina hook, animation and IK driving, test bench |
 | `native/solver.h`, `rock.h`, `climb_pose.h`, `hold_mode.h` | Hold-based climbing (section 11) |
-| `native/test/` | Offline tests of it, no game needed: `run.sh pose`, `run.sh round`, `run.sh rock` |
+| `native/test/` | Offline tests of it, no game needed: `run.sh pose`, `run.sh round`, `run.sh jump`, `run.sh rock` |
 | `prototype/` | The browser prototype it was ported from (section 10) |
 | `native/CMakeLists.txt` | Builds `main.dll` against a RE-UE4SS checkout (v4.0.0, 30afe5ff) |
 | `tools/install.ps1` | Copies the Lua script, `main.dll`, the animation pak and the limb tables into the game |
@@ -51,7 +52,7 @@ tools\install.ps1 -BuildDir <build dir>\Game__Shipping__Win64          # add -De
 ```
 
 The game must be closed to replace the DLL or the pak. `tools/bench/redeploy.ps1` does build, close, install and
-relaunch in one go. `close_game.ps1` asks the game's window to close and only forces it after 30 s: a killed game says
+relaunch in one go. `close_game.ps1` asks the game's window to close and never forces it (it copies the saves first, to Documents\DragonSword save backups): a killed game says
 "the save file is corrupted, so a backup file is being loaded" on the next start.
 
 **Animation pak.** Run `tools/anim/build.ps1` (section 4). Its output lands in `%TEMP%\claude\FreeClimbAnim`, where
@@ -198,7 +199,7 @@ found by name. The only byte pattern is the stamina hook (section 2).
   made the character slide off.
 - **Letting go:** X or gamepad B. The body steps out from the wall before the normal capsule size comes back, so it
   doesn't start inside the rock.
-- **Jumping:** a climb jump (`ClimbJumpSpeed` 520 for 0.35 s) moves you quickly up the wall; holding back while
+- **Jumping:** a climb jump (with `HoldClimbing`: section 11, the old climbing: `ClimbJumpSpeed` 520 for 0.35 s) moves you quickly up the wall; holding back while
   jumping pushes off it.
 - **Other ways out:** running out of stamina, running out of wall, or the game changing the movement mode (a hit, a
   cutscene) ends the climb. `RegrabDelay` (0.5 s) stops an instant regrab, except right after climbing over,
@@ -583,7 +584,7 @@ for the pelvis and upper arms). The mod moves the actor, then writes alpha, posi
 drawn hands match their holds in the same frame.
 
 **`settings.txt`** (in the mod's folder, written by the mod when missing): all 23 sliders of the prototype plus
-`HoldClimbing`, each with its explanation, normal value and range. Read again within half a second of being saved, also
+`HoldClimbing` and the cloth settings, each with its explanation, normal value and range. Read again within half a second of being saved, also
 while climbing. Values are clamped, and unknown names and things that aren't numbers are ignored and named in the log.
 
 **Measured in game (Othello and Dana, about 110 fps):**
@@ -635,4 +636,100 @@ pose hides the animation.
   weapon stays in hand as before.
 - It's looked at again during the climb, as an attack on the wall draws the weapon; three tries at most, 1.5 s apart.
 
+**Cloth while climbing (fixed in v0.74, `native/cloth.h`).** Capes were drawn to the wall as if it were down, and flew about while climbing.
+- **Cause.** Cloth is simulated in the character's linked layer `DsABP_<Name>_Physics`, on the game's hidden pose, before `FC_IK` poses the
+  climb. The finished cloth was then turned rigidly with the arm, thigh or body it hangs from.
+- **All characters** (53 layers read with `tools/cloth/survey.lua`): 52 use **KawaiiPhysics**, 49 of those with gravity 0 everywhere (Reina,
+  Veronica, Sion have a little). 52 also have **AnimDynamics** nodes, and some capes are only on those: Charlotte, Johnny, Veronica,
+  Cassius, Kalien, Othello, Cerese. No rigid-body nodes. `Abel_young` has neither.
+- **Fix.** For every bone that cloth hangs from, turn = final rotation * inverse of the hidden one, and the physics gets "down" turned back by
+  that. The hidden pose is the copy the engine keeps in FC_IK's `AnimNode_LinkedInputPose`, right after `InputPose` (16 bytes): the array of
+  96-byte local transforms, then the bone container, which starts with the uint16 array of mesh bone indices.
+  - KawaiiPhysics: the node's `Gravity`, a world direction. 0.5*g*dt^2 a step works against the stiffness (0.03-0.07), so it takes about
+    30000 (`ClothGravity`). It's scaled by the stiffness and by the length of the pieces: the same pull on short pieces threw them
+    against the collision shapes at every step, and two panels of Cerese's skirt trembled while hanging still.
+  - AnimDynamics: `ExternalForce`, world space and read every frame, = 980 * `GravityScale` * (turned down - down). A body's mass is always
+    1, so force = acceleration. `GravityOverride` is only taken up at initialization.
+  - `ClothAway` leans "down" away from the wall. Without it Lute's cape falls between Lute and the rock (the physics collides with the
+    hidden pose's body).
+  - `ClothTrail`: the physics never sees the limbs swing, so each frame the simulated points are turned back by the change of the turn.
+    AnimDynamics bodies have no reflected layout: node (0x520 bytes) +0x478 pointers to the bodies; in a body 0x00 position, 0x20
+    rotation, 0x40 linear and 0x58 angular momentum, 0x70 mass. `cloth_layout` checks the sizes and leaves that system alone, with a log
+    line, if a game update changes them.
+  - A second after the climb the nodes get their own values back. Cost: 0.05-0.07 ms a frame.
+- **Measured** on the same route, degrees away from how the cloth hangs while standing (median) / fastest swinging (worst tenth, degrees a second):
+
+| | without | with |
+| --- | --- | --- |
+| Lute, cape | 84 / 290 | 18 / 86 |
+| Lute, coat tails | 69, 80 / 192, 225 | 27, 32 / 198, 230 |
+| Cerese, arm capes | 70, 74 / 290, 283 | 22, 18 / 265, 206 |
+| Cerese, back of the skirt | 66, 74 / 166, 262 | 17, 12 / 98, 128 |
+| Othello, cape (before the scaling by length) | 9, 9 / 75, 73 | 8, 7 / 96, 69 |
+
+- **Left as it is:** fitted sleeves follow the arm. Other characters aren't checked in game.
+- **Repeat runs vary.** The table is from single runs. Later ones with the fix gave up to 175 for Lute's cape and 325 for Cerese's arm capes
+  (worst tenth), so compare by alternating runs in one session, at least three of each.
+- **Tried and dropped: running the game's cloth after the climbing pose.** `FC_IK` ended in a tagged `LinkedAnimGraph` node, into which the
+  game's own cloth class was put with `UAnimInstance::LinkAnimGraphByTag`; the game's copy was muted and the state of the cloth carried over.
+  It works, at 0.03-0.06 ms a frame, but it isn't better for everyone (median off its hang / worst tenth, degrees a second):
+
+  | | v0.74 | after the pose |
+  | --- | --- | --- |
+  | Lute, coat tails (2 runs) | 27-31 / 192-233 | 26-31 / 135-166 |
+  | Lute, cape (2 runs) | 18 / 175 | 22-23 / 217-241 |
+  | Cerese, back of the skirt, left (3 runs) | 14-15 / 96-102 | 19 / 589-684, shaking |
+  | Cerese, front of the skirt (3 runs) | 27-33 / 206-210 | 36 / 381-391 |
+  | Othello, coat (3 runs) | 11-13 / 41-57 | 15-22 / 116-141 |
+
+  (v0.74 on Lute: one run in that session.) Cerese's skirt shakes as much with `ClothGravity` at 1, 3000 and 10000, so the added pull isn't
+  the cause; probably it's her cloth's collision shapes against legs drawn up on the wall, which they weren't made for. Not confirmed.
+  - The trap: the AnimGraph of the characters' cloth blueprints runs the cloth layer with nothing wired into it, because the game links the
+    layer itself. Run by its AnimGraph, it puts out the rest pose: the character floats, and its cloth scores wonderfully. The layer's own
+    `AnimNode_LinkedInputPose` has to be linked by hand (+0x20 link, +0xB0 proxy). Cerese's AnimGraph has an input too, which leads nowhere.
+  - So check every score against `upperarm_l` (70-90 degrees off its hang, about 300 degrees a second) and a screenshot.
+- **Per character (v0.75, `hold_mode.h`).** A setting's value is the last of: normal, `settings.txt` for everyone, built in for the character
+  (`kCharacters`, written as in `settings.txt`), `[Character]` in `settings.txt`, `tune.txt`. The name is the pawn's class without `DsPC_` and
+  `_V2_C`. `ClothCalm:cape_u = 40` is for the bones with "cape_u" in their name, and goes before a value without a piece.
+  `ClothCalm` (1/s) takes speed out of the simulation: KawaiiPhysics' last step (`Location - PrevLocation`), AnimDynamics' momenta.
+  `ClothGravity` for a piece only works on KawaiiPhysics; AnimDynamics hangs by the game's own gravity whatever it says.
+- **Cerese**, with the built-in values against none, alternating runs. Off its hang / worst-tenth swing, degrees a second / shaking, degrees a frame:
+
+  | | none | built in |
+  | --- | --- | --- |
+  | arm cape corners, climbing (3 runs) | 23-27 / 298-309 / 0.83-0.87 | 20-25 / 206-229 / 0.46-0.55 |
+  | front of the skirt, climbing (3 runs) | 34 / 214 / 0.72 | 28 / 163 / 0.31 |
+  | front of the skirt, hanging still (2 runs) | 39 / 37 / 0.69 | 31 / 17 / 0.13 |
+
+  The corners want more pull and the skirt less: at 10000 for both, the corners swung more. Hanging still, the corners are no calmer (they
+  hardly move anyway), and the back right of the skirt (`skirt_br`) still trembles a little (0.6), tweaked or not.
+- **To refine later (Cerese):** the cape clips slightly through her backside while climbing. The user finds it subtle enough for now. The physics
+  collides with the body of the hidden pose, so `ClothAway:cape` (further from the wall) is the first thing to try.
+- **Measuring:** `tools/cloth/`. `sweep.sh` and `sweep.py` try several values in turn. Copy `FCProbe` into ue4ss/Mods with an empty `enabled.txt` and restart the game. `move.sh <label> <plan> <secs>
+  ['Name = value\n']` climbs with the bench and scores the cloth of whoever is active (bones are found by name). Afterwards remove FCProbe and put
+  your own tune.txt back. A line taken out of tune.txt goes back to normal only for settings that are also in `settings.txt`; **others
+  keep their value until the game restarts**. `HoldClimbing` counts from the next grab. Both have spoiled comparisons, so `move.sh` writes the
+  cloth settings out and waits until the character stands.
+
 **Beware:** `Windows.h` defines `far` and `near` as empty macros, which turns variables of that name into syntax errors.
+- **Jumps (v0.79, `hold::Leap` in `climb_pose.h`).** Until v0.75 a jump blended the body from the old holds to the new ones. That had two faults:
+  - The legs and arms were fully stretched for half of it, since the feet stayed behind while the body flew 1.8 leg lengths.
+  - Both feet pointed to one side and snapped back on landing. `Climber::reset` kept the directions of hands and feet in the world's frame where
+    the wall's own was meant; on a wall that faces along an axis, as in the old tests, the two are the same.
+
+  Now it is planned once, when the jump begins, as shares of `LeapTime` (0.9 s):
+  - 0 to 0.15: crouch. Then push off with the feet until a leg is at 94% of its length; the hands push down past the chest.
+  - To about 0.5: the legs trail, long. Then the knees are drawn up while the hands reach over the head.
+  - About 0.56 to 0.62: the hands catch the holds of the landing pose, with the body hanging about 17 cm short of it, the chest leaning in.
+  - To the end: it pulls itself up into the landing pose, and the feet go on when the hips are within 0.1 leg lengths.
+
+  It goes `LeapHeight` (2.6 leg lengths) straight up, about 2.9 m for Othello, and 1.8 to the side. The climber looks at the rock 4 m around it
+  for that (it was 2.3). Planning takes 20 to 27 ms, spread over the crouch (about 2.5 ms a frame; a slow machine holds the
+  crouch until it's done). If a knee would still go into the rock, it opens sideways.
+  `run.sh jump` checks all characters on walls that face various ways. Left over there: Awaken Lute's right forearm twists 55 degrees in one
+  frame, jumping right at a corner.
+- **Knees that swung out on landing (v0.78, fixed in v0.79).** The feet went onto their footholds while the hips still hung 25 cm low and 16 cm
+  closer to the rock. That squeezed the legs to half their length, and the knees turned out to 72 degrees, then back to 42 as the body rose. Now the
+  hips stay off the rock and the feet wait. On average over all characters the knees were 11 degrees wider than in the poses around them, now 0.3.
+  The landing pose is also settled for a second instead of a third of one: after a sideways jump the knees used to turn on for half a second.
+- `LeapTime = 6` in `tune.txt` shows a jump in slow motion. It keeps that value until the game restarts or it's set back to 0.9.

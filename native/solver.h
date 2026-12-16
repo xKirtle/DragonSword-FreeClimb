@@ -298,7 +298,7 @@ namespace hold
                 m = Limb{};
                 m.id = l;
                 m.hold = q;
-                m.pos = q.l, m.off = q.off, m.tip = q.tip;
+                m.pos = q.l, m.off = dirL(q.off), m.tip = dirL(q.tip);
                 m.eff = q.l, m.effW = q.w;
             }
             has_pair = false;

@@ -10,6 +10,7 @@ if ((Resolve-Path $src).Path -ne (Resolve-Path "$root/native").Path) { "BUILD FA
 & "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" --build $build --config Game__Shipping__Win64 --target FreeClimbNative 2>&1 | Select-String " error |FreeClimbNative.vcxproj ->" | ForEach-Object { $_.Line -replace '.*dllmain.cpp','dllmain.cpp' } | Select-Object -First 10
 if ($LASTEXITCODE -ne 0) { "BUILD FAILED"; exit 1 }
 & "$PSScriptRoot\close_game.ps1"
+if ($LASTEXITCODE) { exit 1 }
 $t=0; while ((Get-Process DSClient-Win64-Shipping -ErrorAction SilentlyContinue) -and $t -lt 60) { Start-Sleep 1; $t++ }
 Start-Sleep 3
 & "$root\tools\install.ps1" -DebugKeys -BuildDir "$build\Game__Shipping__Win64" *>&1 | Out-String | Select-String "native part" | ForEach-Object { $_.Line.Trim() }

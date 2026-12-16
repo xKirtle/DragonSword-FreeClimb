@@ -44,6 +44,19 @@ while you climb. Delete the file to go back to the normal values.
 | `HipsFromWall` | 0.55 | how far the hips stay from the wall, in leg lengths |
 | `SteepestClimbable` | 130 | degrees from level ground; 90 is vertical, more is an overhang |
 | `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
+| `ClothGravity` | 30000 | how strongly capes and coats hang down while climbing; 0 leaves them as the game has them |
+| `ClothCalm` | 0 | how quickly swinging cloth settles; 5 is calmer, 20 hardly swings |
+
+**One character only.** Any setting can be changed for a single character: add a part with their name at the end of the
+file. Cloth settings can also be for part of the cloth, by a word in the names of its bones:
+
+    [Cerese]
+    Speed = 0.8
+    ClothCalm = 5
+    ClothCalm:cape = 10
+
+Everything not listed there stays as it is for everyone. `UE4SS.log` says which name to use (`settings for [Cerese]`)
+when you switch to a character. A few characters have such tweaks built in; your own lines go before those.
 
 ## Known gaps
 
@@ -76,7 +89,7 @@ delete the `FreeClimb` folder in `ue4ss\Mods` and `zz_FreeClimb-WindowsClient_P.
 ## For developers
 
 - `FreeClimb/`: the mod's Lua script.
-- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round` or `rock`).
+- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump` or `rock`).
 - `prototype/`: the climbing in a browser page, with sliders, slopes, ledges and corners. Serve the folder with
   `python -m http.server --directory prototype` and open it.
 - `tools/`: install script, animation pipeline and in-game test bench.

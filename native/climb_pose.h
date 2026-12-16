@@ -5,6 +5,7 @@
 // per bone below, parents first; only the pelvis and the upper arms are also moved.
 #pragma once
 
+#include <array>
 #include "solver.h"
 
 namespace hold
@@ -257,30 +258,254 @@ namespace hold
         b.n = c.F.n, b.carrier = c.carrier();
         return b;
     }
-    // Halfway from one body to another (a climbing jump), limbs at their real lengths
-    inline Body between(const Body& a, const Body& b, double t, const Rig& r)
+    // How far a jump goes that way, if it goes so far to the side and so far up
+    inline double leapFar(double right, double up, double side_most, double up_most)
     {
-        Body o = b;
-        double k = ease(t);
-        auto mixv = [&](const V& x, const V& y) { return lerp(x, y, k); };
-        V out = mul(norm(add(a.n, b.n)), 0.12 * (r.thigh + r.shin) * std::sin(PI * t));
-        o.s.pelvis = add(mixv(a.s.pelvis, b.s.pelvis), out), o.s.chest = add(mixv(a.s.chest, b.s.chest), out);
-        for (int i = 0; i < 2; i++) o.s.hips[i] = add(mixv(a.s.hips[i], b.s.hips[i]), out), o.s.girdle[i] = add(mixv(a.s.girdle[i], b.s.girdle[i]), out);
-        for (int l = 0; l < 4; l++)
+        return std::hypot(right, up) / std::hypot(right / side_most, up / up_most);
+    }
+    // Where a jump lands: hanging there for a moment already, or the body would turn to the rock around it only after landing
+    // (one step of it; false when it's done)
+    inline bool settleIn(Climber& c, int& step)
+    {
+        auto busy = [&] { for (auto& m : c.limbs) if (m.swinging) return true; return false; };
+        if (step < 24 && (step < 8 || busy())) return c.update(1.0 / 30, 0, 0), step++, true;
+        if (step < 24) step = 24;
+        if (step >= 32) return false;
+        c.update(1.0 / 12, 0, 0), step++;       // the last of it is slow
+        return true;
+    }
+    // A climbing jump from one body to another, further along the rock: it crouches, pushes off with the feet, flies with the
+    // knees drawn up and the arms reaching, catches on short of the place with the arms long, and pulls itself up to it while the
+    // feet go on. t: 0..1 of it.
+    class Leap
+    {
+      public:
+        Leap() = default;
+        // Only the crouch, which needs no more than the way it will go: time to work out the rest
+        Leap(const Body& from, const V& to, const Rig& rig, Wall* wall) : a(from), b(from), r(rig), rock(wall), A(rig.upper + rig.fore), G(rig.thigh + rig.shin), way(norm(to))
+        {
+            for (int l = 0; l < 4; l++) off[l] = on[l] = 1;
+            looked = STEPS;
+        }
+        // All of it. Call more() until it's false before it's shown past the crouch.
+        Leap(const Body& from, const Body& to, const V& along, const Rig& rig, Wall* wall) : a(from), b(to), r(rig), rock(wall), A(rig.upper + rig.fore), G(rig.thigh + rig.shin), way(norm(along))
+        {
+            // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach, the chest closer to
+            // the rock and the hips a little further off it, so that the knees have room and needn't open.
+            const V dir = norm(add(mul(way, 0.7), mul(UP, 0.8))), in = mul(b.n, -std::min(0.25 * A, std::max(0.0, rock->dist(b.s.pelvis) - 0.4 * G)));
+            for (double s = 0; s < 0.5 * G; s += 0.01 * G)
+            {
+                const V at = sub(mul(in, -0.3), mul(dir, s)), up = sub(b.s.chest, b.s.pelvis), chest = add(at, sub(mul(norm(add(up, mul(in, 1.4))), len(up)), up));
+                double most = 0;
+                for (int l = 0; l < 4; l++)
+                    if (isHand(l)) most = std::max(most, len(sub(sub(b.s.limbs[l].end, b.s.limbs[l].root), chest)));
+                if (s > 0 && most > 0.93 * A) break;
+                hang = at, lean = mul(in, 1.4);
+            }
+            // Each limb lets go once the body has gone as far as it can follow, and is put down where it reaches its hold
+            for (int l = 0; l < 4; l++)
+            {
+                const auto &x = a.s.limbs[l], &y = b.s.limbs[l];
+                bool hand = isHand(l);
+                double t = PUSH, last = hand ? 0.42 : 0.48, full = hand ? A : G;
+                for (; t < last; t += 0.002)
+                {
+                    V d = sub(x.end, root(l, t));
+                    if (len(d) > 0.94 * full || (hand && dot(d, way) < -0.2 * A)) break;
+                }
+                off[l] = t;
+                // (the feet when the body is nearly up: with the hips still low, the knees would be squeezed out to the sides)
+                for (t = hand ? 0.56 : 0.74; t < (hand ? 0.8 : 0.9); t += 0.01)
+                    if (hand ? len(sub(y.end, root(l, t))) < 0.93 * full : len(sub(y.root, root(l, t))) < 0.07 * G) break;
+                on[l] = t;
+            }
+            // not both at once
+            double &h0 = on[HL], &h1 = on[HR], &f0 = on[FL], &f1 = on[FR];
+            if (std::abs(h0 - h1) < 0.04) (h0 > h1 ? h0 : h1) += 0.04;
+            if (std::abs(f0 - f1) < 0.08) (f0 > f1 ? f0 : f1) += 0.08;
+        }
+        const Body& from() const { return a; }
+        bool ready() const { return looked >= STEPS; }
+        static constexpr double CROUCHED = 0.15;
+
+        // Hanging close, a drawn-up knee would go into the rock: it opens to its side, as far as it has to, in good time.
+        // Looks at one moment of the jump; false when all are done.
+        bool more()
+        {
+            if (ready()) return false;
+            if (const int i = looked++; i > 0)
+            {
+                const Body o = at(double(i) / STEPS);
+                for (int l = 0; l < 4; l++)
+                {
+                    if (isHand(l)) continue;
+                    const auto& q = o.s.limbs[l];
+                    const double room = std::min(0.1 * G, 0.95 * std::min(rock->dist(a.s.limbs[l].mid), rock->dist(b.s.limbs[l].mid)));
+                    if (rock->dist(q.mid) >= room) continue;
+                    const V bent = norm(sub(q.mid, q.root)), out = outward(l, o.n);
+                    double lo = 0, hi = 1;
+                    for (int k = 0; k < 5; k++)
+                    {
+                        double w = (lo + hi) / 2;
+                        (rock->dist(twoBone(q.root, q.end, r.thigh, r.shin, lerp(bent, out, w)).mid) < room ? lo : hi) = w;
+                    }
+                    need[l % 2][i] = hi;
+                }
+            }
+            if (!ready()) return true;
+            for (int l = 0; l < 2; l++)
+                for (int i = 0; i <= STEPS; i++)
+                    for (int k = -WIDE; k <= WIDE; k++)
+                    {
+                        double most = 0;        // the most that's needed near there, then evened out: never less than needed
+                        for (int m = -WIDE; m <= WIDE; m++) most = std::max(most, need[l][std::clamp(i + k + m, 0, STEPS)]);
+                        open[l][i] += most / (2 * WIDE + 1);
+                    }
+            for (int l = 0; l < 2; l++)
+                for (int i = 0; i <= STEPS; i++) open[l][i] *= std::min(1.0, std::min(i, STEPS - i) / 3.0);
+            return false;
+        }
+
+        Body at(double t) const
+        {
+            t = clamp(t, 0, 1);
+            Body o = b;
+            const double k = turned(t), fly = std::sin(PI * air(t));
+            const V n = norm(lerp(a.n, b.n, k));
+            o.s.pelvis = pelvis(t), o.s.chest = chest(t);
+            for (int i = 0; i < 2; i++)
+                o.s.hips[i] = add(o.s.pelvis, lerp(sub(a.s.hips[i], a.s.pelvis), sub(b.s.hips[i], b.s.pelvis), k)),
+                o.s.girdle[i] = add(o.s.chest, lerp(sub(a.s.girdle[i], a.s.chest), sub(b.s.girdle[i], b.s.chest), k));
+            for (int l = 0; l < 4; l++)
+            {
+                const auto &x = a.s.limbs[l], &y = b.s.limbs[l];
+                auto& q = o.s.limbs[l];
+                const bool hand = isHand(l);
+                const double full = hand ? A : G;
+                q.root = root(l, t);
+                V end = t <= off[l] ? x.end : t >= on[l] ? y.end : add(q.root, carried(l, t));
+                o.planted[l] = t <= off[l] || t >= on[l];
+                if (!o.planted[l])
+                {
+                    double gone = std::sin(PI * (t - off[l]) / (on[l] - off[l])), keep = 0.12 * full * gone;
+                    Spot c = rock->at(end);
+                    if (c.d < keep) end = add(end, mul(c.n, keep - c.d));
+                }
+                // never quite straight: the last of the stretch is taken up slowly
+                V d = sub(end, q.root);
+                double D = len(d), soft = 0.9 * full;
+                if (D > soft && !o.planted[l]) end = add(q.root, mul(d, (soft + 0.08 * full * std::tanh((D - soft) / (0.08 * full))) / D));
+                double loose = ramp(off[l], off[l] + 0.12, t), set = ramp(on[l] - 0.16, on[l], t);
+                V bent = lerp(sub(x.mid, x.root), sub(y.mid, y.root), k);
+                if (hand)   // elbows down and out: as the hand passes the shoulder, the way they were bent on the rock would flip over
+                {
+                    V side = norm(sub(x.root, a.s.limbs[l ^ 1].root));
+                    double away = ramp(0, 0.2, t) * (1 - ramp(CATCH, 1, t));
+                    bent = turned(norm(sub(end, q.root)), bent, add(add(mul(side, 0.9), mul(UP, -0.35)), mul(n, 0.3)), away);
+                }
+                if (!hand) bent = lerp(norm(bent), outward(l, n), opened(l, t));
+                Bend j = twoBone(q.root, end, hand ? r.upper : r.thigh, hand ? r.fore : r.shin, bent);
+                q.mid = j.mid, q.end = j.end;
+                q.n = norm(lerp(x.n, y.n, set));
+                V t0 = sub(x.tip, x.end), t1 = sub(y.tip, y.end), hang = hand ? lerp(t0, t1, k) : mul(norm(add(mul(n, -1), mul(UP, -0.7))), r.foot);   // in the air the toes hang, pointing at the rock
+                V tip = lerp(lerp(t0, hang, loose), t1, set);
+                q.tip = add(q.end, mul(norm(tip), mix(len(t0), len(t1), set)));
+            }
+            o.s.up = norm(add(norm(sub(o.s.chest, o.s.pelvis)), UP));
+            o.s.look = norm(add(lerp(a.s.look, b.s.look, k), mul(way, 0.5 * fly)));   // where it's going
+            o.n = n, o.carrier = add(o.s.pelvis, lerp(sub(a.carrier, a.s.pelvis), sub(b.carrier, b.s.pelvis), k));
+            return o;
+        }
+
+      private:
+        static constexpr double PUSH = CROUCHED, CATCH = 0.64;   // the crouch ends; the flight does, and it hangs from its hands
+        Body a, b;
+        Rig r{};
+        Wall* rock{};
+        double A = 1, G = 1, off[4]{}, on[4]{};
+        static constexpr int STEPS = 24, WIDE = 2;
+        double need[2][STEPS + 1]{};
+        int looked = 0;
+        double open[2][STEPS + 1]{};         // how far each knee opens, over the jump
+        V way, hang{}, lean{};
+
+        double opened(int l, double t) const
+        {
+            double i = clamp(t, 0, 1) * STEPS;
+            int k = std::min(STEPS - 1, int(i));
+            return mix(open[l % 2][k], open[l % 2][k + 1], i - k);
+        }
+        // From one way to bend to another, round the limb
+        static V turned(const V& limb, const V& from, const V& to, double k)
+        {
+            V x = norm(sub(from, mul(limb, dot(from, limb)))), y = norm(sub(to, mul(limb, dot(to, limb)))), z = cross(limb, x);
+            double by = std::atan2(dot(y, z), dot(y, x));
+            if (std::abs(by) > 2 && z[1] * by > 0) by -= sign(by) * 2 * PI;      // about opposite: by way of below, every time
+            by *= k;
+            return add(mul(x, std::cos(by)), mul(z, std::sin(by)));
+        }
+        V outward(int l, const V& n) const { return norm(add(norm(sub(a.s.limbs[l].root, a.s.limbs[l ^ 1].root)), mul(n, 0.5))); }
+        static double risen(double t) { return ease((t - CATCH + 0.04) / (1.04 - CATCH)); }
+        static double air(double t) { return clamp((t - PUSH) / (CATCH - PUSH), 0, 1); }
+        static double turned(double t) { return ramp(PUSH, 0.8, t); }
+        // Asked for many times for the same moments, and it has to look at the rock: the last ones are kept
+        mutable std::array<std::pair<double, V>, 48> kept{};
+        mutable int filled = 0;
+        V pelvis(double t) const
+        {
+            for (int i = 0; i < std::min(filled, int(kept.size())); i++)
+                if (kept[i].first == t) return kept[i].second;
+            V p = fly(t);
+            kept[filled++ % kept.size()] = {t, p};
+            return p;
+        }
+        V fly(double t) const
+        {
+            // off quickly, slower towards the catch
+            double u = air(t), go = ease(1 - std::pow(1 - u, 1.15));
+            V p = lerp(a.s.pelvis, add(b.s.pelvis, mul(hang, 1 - risen(t))), go);
+            double crouch = ramp(0, PUSH, t) * (1 - ramp(0, 0.35, u)), sag = std::sin(PI * clamp((t - CATCH + 0.06) / 0.2, 0, 1));
+            p = add(p, mul(norm(add(mul(way, -0.6), mul(UP, -1))), 0.1 * G * crouch));
+            p = add(p, mul(UP, -0.025 * G * sag * sag));
+            p = add(p, mul(norm(add(a.n, b.n)), 0.16 * G * std::sin(PI * u) * std::sin(PI * u)));
+            Spot c = rock->at(p);
+            double keep = std::min(0.35 * G, 0.9 * std::min(rock->dist(a.s.pelvis), rock->dist(add(b.s.pelvis, hang))));      // round a corner
+            return c.d < keep ? add(p, mul(c.n, keep - c.d)) : p;
+        }
+        V chest(double t) const
+        {
+            V x = sub(a.s.chest, a.s.pelvis), y = sub(b.s.chest, b.s.pelvis);
+            double k = turned(t), l = mix(len(x), len(y), k), u = air(t);
+            return add(pelvis(t), mul(norm(add(add(lerp(x, y, k), mul(lean, ramp(0.3, 1, u) * (1 - risen(t)))), mul(way, 0.25 * l * std::sin(PI * u)))), l));          // the chest leads
+        }
+        V root(int l, double t) const
         {
             const auto &x = a.s.limbs[l], &y = b.s.limbs[l];
-            auto& q = o.s.limbs[l];
-            double kl = ease(clamp(isHand(l) ? t * 1.2 : t * 1.25 - 0.25, 0, 1));    // the legs push off last, the hands arrive first
-            V lift = mul(norm(add(x.n, y.n)), 0.1 * (r.thigh + r.shin) * std::sin(PI * kl));
-            q.root = add(mixv(x.root, y.root), out);
-            V end = add(lerp(x.end, y.end, kl), lift);
-            Bend j = twoBone(q.root, end, isHand(l) ? r.upper : r.thigh, isHand(l) ? r.fore : r.shin, mixv(sub(x.mid, x.root), sub(y.mid, y.root)));
-            q.mid = j.mid, q.end = j.end, q.n = norm(lerp(x.n, y.n, kl));
-            q.tip = add(q.end, lerp(sub(x.tip, x.end), sub(y.tip, y.end), kl));
-            o.planted[l] = false;
+            double k = turned(t);
+            return isHand(l) ? add(chest(t), lerp(sub(x.root, a.s.chest), sub(y.root, b.s.chest), k)) : add(pelvis(t), lerp(sub(x.root, a.s.pelvis), sub(y.root, b.s.pelvis), k));
         }
-        o.s.up = norm(mixv(a.s.up, b.s.up)), o.s.look = norm(mixv(a.s.look, b.s.look));
-        o.n = norm(mixv(a.n, b.n)), o.carrier = add(mixv(a.carrier, b.carrier), out);
-        return o;
-    }
+        // a hand or foot between its holds, from its shoulder or hip: one arc, leaving and arriving at the speed the rock goes by
+        V carried(int l, double t) const
+        {
+            const double t0 = off[l], t1 = on[l], T = t1 - t0, w = (t - t0) / T, e = 0.005;
+            const V p0 = sub(a.s.limbs[l].end, root(l, t0)), p3 = sub(b.s.limbs[l].end, root(l, t1));
+            const V v0 = mul(sub(root(l, t0 - e), root(l, t0 + e)), 0.5 / e), v1 = mul(sub(root(l, t1 - e), root(l, t1 + e)), 0.5 / e), n = norm(add(a.n, b.n));
+            const V side = norm(sub(a.s.limbs[l].root, a.s.limbs[l ^ 1].root));
+            V c, d;
+            double wc, wd;
+            if (isHand(l))      // past the chest, then reaching
+                c = add(mul(way, 0.25 * A), add(mul(n, -0.35 * A), mul(side, 0.3 * A))), wc = 0.4,
+                d = mul(norm(add(add(UP, mul(way, 0.6)), add(mul(n, -0.15), mul(side, 0.15)))), 0.92 * A), wd = 0.78;
+            else                // trailing behind, long, then drawn up
+                c = mul(norm(add(add(mul(way, -0.6), mul(UP, -0.7)), mul(side, 0.08))), 0.88 * G), wc = 0.34,
+                d = add(sub(b.s.limbs[l].end, b.s.limbs[l].root), add(mul(n, 0.1 * G), mul(UP, -0.05 * G))), wd = 0.72;     // as it will stand, off the rock
+            // through them, at an even speed there
+            const V dc = mul(sub(d, p0), 1 / wd), dd = mul(sub(p3, c), 1 / (1 - wc)), d0 = mul(v0, 0.5 * T), d3 = mul(v1, 0.5 * T);
+            auto part = [&](const V& x, const V& dx, const V& y, const V& dy, double from, double to) {
+                double h = to - from, s = (w - from) / h, s2 = s * s, s3 = s2 * s;
+                return add(add(mul(x, 2 * s3 - 3 * s2 + 1), mul(dx, h * (s3 - 2 * s2 + s))), add(mul(y, 3 * s2 - 2 * s3), mul(dy, h * (s3 - s2))));
+            };
+            return w < wc ? part(p0, d0, c, dc, 0, wc) : w < wd ? part(c, dc, d, dd, wc, wd) : part(d, dd, p3, d3, wd, 1);
+        }
+    };
 } // namespace hold

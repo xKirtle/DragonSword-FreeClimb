@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.73"
+#define FREECLIMB_VERSION "0.79"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -91,6 +91,8 @@ namespace
         {"ShimmyFootGap", 30},     // cm between the feet when they gather while shimmying (a stride more when wide)
         {"ClimbJumpSpeed", 520},   // cm/s during a climb jump
         {"ClimbJumpTime", 0.35},   // s
+        {"LeapHeight", 2.6},       // leg lengths a jump goes straight up with HoldClimbing (to the side: the two above)
+        {"LeapTime", 0.9},         // s it takes; 6 to watch it slowly
         {"AttachDelay", 0.2},      // s of pushing into a wall from the ground before grabbing it
         {"ReachDistance", 45},     // cm beyond the capsule radius a wall is grabbed from
         {"WallGap", 8},            // cm between capsule and wall while climbing
@@ -144,6 +146,10 @@ namespace
         {"GaitHandLift", 8},       // cm a hand comes off the rock while it moves
         {"GaitFootLift", 10},      // cm a foot comes off the rock while it moves
         {"GaitSettle", 12},        // cm off its rest spot a limb may be when still before it re-places
+        {"ClothGravity", 30000},   // how strongly cloth hangs down while climbing; 0: as the game has it
+        {"ClothAway", 0.5},        // ... and how far from straight down it hangs away from the wall (0.5: 27 degrees)
+        {"ClothTrail", 1},         // ... 1: it lags behind when a limb swings, 0: it swings round with it
+        {"ClothCalm", 0},          // ... 1/s: how quickly its swinging is taken out of it, on top of what the game does
         {"Sheathe", 1},            // 1: put a drawn weapon away when a climb starts
         {"BenchPlan", 0},          // test bench: 0 every direction, 1 to the top, 2 jumps, 3 stop and go, 4 hang still for a minute
         {"BenchCam", 0},           // test bench: degrees the camera is turned from looking straight at the wall
@@ -314,7 +320,8 @@ namespace
         Fn active_montage;
         Fn get_anim_instance, play_slot, montage_set_position, montage_set_rate, montage_stop, montage_is_playing;
         Fn num_bones, bone_name, parent_bone, ref_pose, load_asset, actor_forward, set_disable_pp, comp_to_world;
-        Fn socket_location;
+        Fn socket_location, socket_transform;
+        int linked_instances = -1;
         int mesh_asset = -1, mesh_pp = -1, comp_pp_inst = -1;   // SkeletalMeshComponent.SkeletalMeshAsset,
                                                                  // SkeletalMesh.PostProcessAnimBlueprint, ...PostProcessAnimInstance
         UClass* skeletal_mesh{};
@@ -343,12 +350,14 @@ namespace
         G.actor_forward.bind(STR("/Script/Engine.Actor:GetActorForwardVector"), {STR("ReturnValue")});
         G.comp_to_world.bind(STR("/Script/Engine.SceneComponent:K2_GetComponentToWorld"), {STR("ReturnValue")});
         G.socket_location.bind(STR("/Script/Engine.SceneComponent:GetSocketLocation"), {STR("InSocketName"), STR("ReturnValue")});
+        G.socket_transform.bind(STR("/Script/Engine.SceneComponent:GetSocketTransform"), {STR("InSocketName"), STR("TransformSpace"), STR("ReturnValue")});
         G.set_disable_pp.bind(STR("/Script/Engine.SkeletalMeshComponent:SetDisablePostProcessBlueprint"),
                               {STR("bInDisablePostProcess")});
         // IK (optional: without these the climb just isn't IK'd)
         G.skeletal_mesh = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/Engine.SkeletalMesh"));
         auto smc = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/Engine.SkeletalMeshComponent"));
         G.mesh_asset = offset_in(smc, STR("SkeletalMeshAsset"));
+        G.linked_instances = offset_in(smc, STR("LinkedInstances"));
         G.comp_pp_inst = offset_in(smc, STR("PostProcessAnimInstance"));
         G.mesh_pp = offset_in(G.skeletal_mesh, STR("PostProcessAnimBlueprint"));
         G.anim_ok = g_missing.size() == before;
@@ -1632,7 +1641,7 @@ namespace
 
     // in hold_mode.h
     auto hold_ready(Frame& f) -> bool;
-    auto hold_look(UObject* self, const V3& from, double ms) -> void;
+    auto hold_look(UObject* self, const V3& from, double ms, double radius = 230) -> void;
     auto hold_start(Frame& f, const V3& normal) -> bool;
     auto hold_release(Frame& f, bool falls) -> void;
 
@@ -2759,11 +2768,18 @@ namespace
             {
                 char line[256];
                 std::string changed;
+                g_tune_lines.clear();
                 while (fgets(line, sizeof line, fh))
                 {
                     char name[96];
                     double v;
-                    if (line[0] == '#' || sscanf(line, " %95[A-Za-z0-9_] = %lf", name, &v) != 2) continue;
+                    if (line[0] == '#' || sscanf(line, " %95[A-Za-z0-9_:] = %lf", name, &v) != 2) continue;
+                    if (int i = option_of(name); i >= 0)            // the players' settings: on top of settings.txt
+                    {
+                        const char* piece = strchr(name, ':');
+                        g_tune_lines.push_back({"", i, lower(piece ? piece + 1 : ""), v});
+                        continue;
+                    }
                     double* st = find_setting(name);
                     if (st && *st != v)
                     {
@@ -2772,6 +2788,7 @@ namespace
                     }
                 }
                 fclose(fh);
+                changed += settings_apply();
                 log("tune.txt read:" + (changed.empty() ? std::string(" no changes") : changed));
             }
         }
@@ -2987,12 +3004,15 @@ namespace
         if (name != Q.played) Q.played = name, log("the game's animation while climbing: " + (name.empty() ? std::string("none") : std::string(name.begin(), name.end())));
     }
 
+#include "cloth.h"
+
     // ------------------------------------------------------------------ the character isn't the one being played any more
     // On a familiar the player's pawn is the familiar, after a switch it's another character. Neither passes through
     // end_climb, and the character left behind stays in the world (it's the rider), so it must get its bones, its capsule
     // and its stamina back here. Called every frame until it has; the pose fades over 0.2 s, or goes at once.
     auto leave_character(double dt, bool at_once) -> void
     {
+        cloth_stop();
         UObject* old = C.ref.Get();
         if (C.state != State::Idle)
         {
@@ -3155,6 +3175,7 @@ namespace
         f.pc = at<UObject*>(f.ch, G.pawn_controller);
         if (!f.cmc || !f.capsule || !f.pc || !f.pc->IsA(G.player_controller)) return leave_character(dt, false);
         f.st = stamina_of(f.pc);
+        settings_for(f.ch);
         g_max_wall_z = CFG(MaxWallNormalZ) >= 0 ? CFG(MaxWallNormalZ) : wall_limit(f.cmc);
         read_input(f);
         bench_tune(dt);
@@ -3180,6 +3201,7 @@ namespace
         R.character = f.ch;
         quiet_climb(f);
         sheathe(f, dt);
+        cloth_tick(f, dt);
         ik_tick(f);
         ik_climb(f, dt);
         hold_pose(f, dt);
