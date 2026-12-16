@@ -1,0 +1,614 @@
+# Free Climb: findings and how it works
+
+Free Climb lets the player character climb walls and steep slopes on foot, without a familiar, at the cost of
+stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
+works, and how the animation and IK are done, including the dead ends.
+
+Current state (2026-12-16): **v0.71**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
+(`HoldClimbing = 0`). Tested in game on Othello and Dana; the other characters only offline.
+
+## Contents
+
+1. [Layout and building](#1-layout-and-building)
+2. [Stamina](#2-stamina)
+3. [The climbing system](#3-the-climbing-system)
+4. [Animation pipeline](#4-animation-pipeline)
+5. [Animation and IK at runtime](#5-animation-and-ik-at-runtime)
+6. [The test bench](#6-the-test-bench)
+7. [Dead ends](#7-dead-ends)
+8. [Crashes found](#8-crashes-found)
+9. [Open issues and next steps](#9-open-issues-and-next-steps)
+10. [The hold-based prototype](#10-the-hold-based-prototype)
+11. [Hold-based climbing in the mod](#11-hold-based-climbing-in-the-mod-v070)
+
+---
+
+## 1. Layout and building
+
+| Path | What |
+|---|---|
+| `FreeClimb/Scripts/main.lua` | UE4SS Lua part: the settings table, debug keys, F11 test bench trigger |
+| `native/dllmain.cpp` | The C++ UE4SS mod: climbing, stamina hook, animation and IK driving, test bench |
+| `native/solver.h`, `rock.h`, `climb_pose.h`, `hold_mode.h` | Hold-based climbing (section 11) |
+| `native/test/` | Offline tests of it, no game needed: `run.sh pose`, `run.sh round`, `run.sh rock` |
+| `prototype/` | The browser prototype it was ported from (section 10) |
+| `native/CMakeLists.txt` | Builds `main.dll` against a RE-UE4SS checkout (v4.0.0, 30afe5ff) |
+| `tools/install.ps1` | Copies the Lua script, `main.dll`, the animation pak and the limb tables into the game |
+| `tools/anim/` | The animation pipeline (Blender, Unreal 5.3, pak). See section 4 |
+| `tools/bench/` | The test bench: `run.sh`, `analyse.py`, `diag.py`, `redeploy.ps1`, `restore_game.ps1` |
+| `research/` | `fn.py` (disassemble a whole function from `.pdata`), `sig.py` (unique byte pattern for a function) |
+| `build_inputs/skeletons/` | The 41 player skeletons dumped from the paks (JSON), input to the animation build. Game data, so not in the repository |
+| `build_output/` | The last built `main.dll`, `zz_FreeClimb-WindowsClient_P.pak` and limb tables. Not in the repository |
+| `DEVELOPMENT.md` | Older working notes (game internals as first found). This file supersedes it |
+
+**Native part.** CMake with Visual Studio 2022's bundled cmake, config `Game__Shipping__Win64`, target
+`FreeClimbNative`. MSBuild hits the 260-character path limit inside deep folders, so configure the build directory
+somewhere short (such as `C:\fcb`; set `FC_BUILD_DIR` to it for `redeploy.ps1`). Then run:
+
+```powershell
+tools\install.ps1 -BuildDir <build dir>\Game__Shipping__Win64          # add -DebugKeys for F6/F7/F8/F11
+```
+
+The game must be closed to replace the DLL or the pak. `tools/bench/redeploy.ps1` does build, close, install and
+relaunch in one go (it force-closes the game, which makes the game show a harmless "save file corrupted, loading
+backup" notice on the next start).
+
+**Animation pak.** Run `tools/anim/build.ps1` (section 4). Its output lands in `%TEMP%\claude\FreeClimbAnim`, where
+`install.ps1` picks it up. A copy of the last build is in `build_output/`.
+
+**Settings for players.** `Mods\FreeClimb\settings.txt` (section 11). What follows is for development.
+
+**Settings.** Defaults are in the table at the top of `native/dllmain.cpp`. The Lua `CONFIG` table overrides them
+(the Lua sets `ClimbTempo = 1.45`, which decides the climbing speed; `ClimbSpeed` only counts when that is 0). With debug on, a file `Mods\FreeClimb\tune.txt` (`Name = value` lines) is
+re-read every 0.5 s, so settings can be changed while the game runs.
+
+**Debug keys** (install with `-DebugKeys`): F6 probe (movement mode, stamina, familiar limits), F7 climbing on/off,
+F8 knee mode (debug), F9 IK test (raises the left hand), F10 IK layer on/off, F11 test bench.
+
+---
+
+## 2. Stamina
+
+### The answer: stamina is computed on the client
+
+Everything about stamina that matters happens in the client's `UDsStaminaComponent`
+(`ADsPlayerController.StaminaComponent`). The built-in server does **not** charge stamina offline. Diagnostic hooks
+on its action state machine and stamina code never fired, not even for a dodge that cost stamina.
+
+Component layout (Dec 10 build, image base `0x140000000`):
+
+| Offset | Field |
+|---|---|
+| `0xAC` | `CurrentCharacterStamina_SyncValue`: what the HUD shows |
+| `0xB0` | Working stamina (not reflected). Every frame the tick drains or heals this |
+| `0x100` | Float threshold (20): the tick copies `0xB0` to `0xAC` only when they differ by more than this, so the bar moves in 20-point steps |
+| `0xDB` | `CurActionStateType` (`EActionStateType`) |
+| `0xE0` / `0xE8` | Character stamina rows: TArray of 12-byte rows (+1 action state, +2 type 1 USE / 2 HEAL / 3 BYPASS, +4 LoopStamina, +8 OnceStamina). The client copy of `CharacterStaminaData` |
+| `0xF0` / `0xF8` | Familiar rows |
+
+The table **already has on-foot climbing costs** that nothing ever used: CLIMB (7) 8/s, CLIMB_STAND (6) 0/s (and no
+healing), CLIMB_JUMP (8) 16 once. Max stamina is 240 for characters, 330 for familiars.
+
+Code path: tick `0x14459d040` → `0x1445a3b90` → `0x1445a33d0` (character): for a USE row,
+`0xB0 -= Loop * (1 - modifier) * dt`; HEAL is in `0x1445a3620`.
+
+### Why climbing never cost anything
+
+While climbing, the game keeps setting the action state to MOVE (2) or STAND (1). Both are HEAL rows, so stamina
+went up.
+
+### The fix: hook SetActionState
+
+`SetActionState(component, character, state)` at `0x14458e700` ignores 0 and SWIM_DIE, sets `0xDB`, then
+`0x1445a3950` charges the new row's OnceStamina. It's bound as a delegate (reference at `0x144575ef2`).
+
+The mod finds it by a byte pattern of its first 31 bytes (exactly one match in the exe) and hooks it:
+
+- While climbing, whatever state the game sets becomes CLIMB (moving) or CLIMB_STAND (still).
+- A climb jump sets CLIMB_JUMP, which charges 16 once.
+- When the climb ends, the mod sets FALLING or STAND, so normal healing resumes.
+
+The game's own tick then charges stamina from its own table: the HUD, sprinting and dodging all follow, with no
+writes to stamina values. Measured in game: 8/s while climbing, about 19 in the second with a climb jump.
+`StaminaMode` 0 makes climbing free. Grabbing a wall needs `StaminaToStart` (12), and running out drops you.
+
+If a game update breaks the pattern, the log says so, and climbing still works, but for free.
+
+### Dead ends on the way (in order)
+
+1. **Writing `0xAC`** (the HUD value): the tick and server corrections overwrite it.
+2. **Writing `0xB0`** on a guess: it looked unchanged because the overlay below kept masking it.
+3. **A climbing pool of the mod's own, shown in place of the game's value:** the HUD doesn't follow it, sprint
+   checks ignore it, and its refill logic fought the game's corrections (the bar dropped back to 0 out of climbing).
+4. **`DsCheatManager:SetStamina`** (the mod creates the cheat manager, which shipping builds don't spawn): does
+   nothing in the shipping build.
+5. **Reporting climbing to the built-in server** through `0x145f32ae0` → `GC2WS_BEGIN_ACTION_NTY`. Offline the
+   server only takes the position from it. Online it would refuse anyway: the climb check `0x1464f5870` returns
+   `ACTION_ERR_ACTOR_NOT_RIDE_VEHICLE_STATE` unless you're riding a familiar.
+6. **Reporting SWIM_STAND / SWIM_BOOST instead:** same as 5, the server isn't where stamina is spent.
+
+Protocol facts from the Auto Clear research (`research/proto` there): `WS2GC_SEND_STAMINA_DATA` and `STAMINA_INFO`
+exist, but offline they don't drive the bar.
+
+---
+
+## 3. The climbing system
+
+All of it runs in `UEngine::Tick`'s pre-callback, on the game thread, through reflected functions and fields
+found by name. The only byte pattern is the stamina hook (section 2).
+
+### Each frame
+
+- `GameplayStatics:GetPlayerCharacter`. Only a `DsPlayerCharacter` climbs, never a mount.
+- Input is read raw (`IsInputKeyDown` W/A/S/D, `GetInputAnalogKeyState` Gamepad_LeftX/Y) and turned
+  camera-relative with the control rotation.
+- Walls are traced with `KismetSystemLibrary:LineTraceSingleForObjects` against WorldStatic, plus WorldDynamic with
+  `IncludeDynamic`.
+
+### What counts as a wall
+
+- The game has three slope bands (from `UDBaseCharacterMovementComponent`). Above each band it cuts uphill walking
+  speed: 90% above 20°, 85% above 30°, 75% above 40°, and nothing over about 51° can be walked up at all.
+- A surface is a wall when the character can't walk on it (`MaxWallNormalZ` -1 = read the game's walkable angle at
+  runtime), or the game cuts uphill speed to `UphillLimit` (35%) or less.
+- That removed a band where a slope was "walkable" but couldn't be walked up, and so could neither be walked nor
+  climbed.
+- Overhangs up to about 65° past vertical (`MinWallNormalZ` -0.9) are climbable.
+- For comparison, familiars climb anything steeper than 40° (`ClimbEnableAngle` 40), with a 250 cm forward sweep.
+
+### Grabbing
+
+- **In the air:** jump into a wall.
+- **From the ground:** push into it for `AttachDelay` (0.2 s), within `ReachDistance` (45 cm) past the capsule.
+- **Head-height check:** the wall must also be there at head height, so low obstacles stay with the game's own
+  vaulting. On a slope that leans back, the head check reaches further by how much the slope leans back over that
+  height; without that, 50–60° slopes were mistaken for low obstacles.
+- **The slope underfoot:** standing on a slope that counts as a wall and pushing uphill also grabs it.
+- **Short climbs:** a grab followed instantly by a drop is avoided by checking the wall from the same point the
+  climb follows it from.
+
+### While climbing
+
+- **Movement:** `SetMovementMode(None)`, then the mod moves the character itself with sweeping
+  `K2_SetActorLocation` along the wall. Up and down it goes `ClimbTempo` (1.45) times the speed of the character's own
+  climbing animation: 100 cm/s for Othello, 74 for Dana. Sideways is `ClimbSideSpeed` (95), but never faster than up.
+- **Orientation:** the body faces the wall and, with `TiltToWall`, leans parallel to it (needed for overhangs).
+- **Capsule:** shrunk to `ClimbRadius` (14 cm) so the body sits against the rock. The default capsule held the body
+  about 40 cm out, with the arms and legs stretched to reach. `WallGap` (8 cm) is the space kept between capsule and
+  rock.
+- **Wall direction:** traced at five points around the body (centre, above, below, left, right), and the normals
+  are averaged. The point in the direction of travel counts double and the ones behind count half, so the body turns
+  toward the face it's heading for. A single trace flipped between the two faces of a crease and got stuck there.
+- **Blocked moves:** a move that gets under a quarter of the way for 0.1–0.15 s is examined:
+  - walkable ground while climbing up: step onto it;
+  - another climbable face: it becomes the wall at once, and the body backs 8 cm out of the crease;
+  - anything else: ease 6 cm off the wall and over the lip.
+  - For 0.35 s after either of the last two the body keeps 8 cm further out (`C.clear`). Pulled back in at once, a
+    climb slower than about 180 cm/s hung on a small lip for good.
+
+### Leaving the wall
+
+- **Over the top:** before moving you over, the mod looks down from above and beyond the edge at three distances
+  for standable ground. Five points (centre plus four a body's width around it) must all be walkable and within
+  25 cm in height. Single-point checks put the character on rock tips and the tops of steep slopes, and it slid off.
+  If there's nowhere to stand, you keep climbing. Climbing over is animated over 0.8 s (`MantleTime`).
+- **Flattening out:** you stand up only where the rock all around is truly walkable (normal z ≥ the game's walkable
+  limit, 0.63). A small ledge in a steep face counts as wall, and a near-walkable 54° slope too: standing up there
+  made the character slide off.
+- **Letting go:** X or gamepad B. The body steps out from the wall before the normal capsule size comes back, so it
+  doesn't start inside the rock.
+- **Jumping:** a climb jump (`ClimbJumpSpeed` 520 for 0.35 s) moves you quickly up the wall; holding back while
+  jumping pushes off it.
+- **Other ways out:** running out of stamina, running out of wall, or the game changing the movement mode (a hit, a
+  cutscene) ends the climb. `RegrabDelay` (0.5 s) stops an instant regrab, except right after climbing over,
+  where a regrab is allowed at once in case the ground gives way.
+
+---
+
+## 4. Animation pipeline
+
+### Why custom animations
+
+The game has no on-foot climbing animation:
+- The rider climb animations (`*/Vehicle/ride*_climb_*`) are poses for sitting on a climbing mount.
+- The parkour vaults (`ch_*_parkour_*`) were tried as a held pose and as the climb over the top. They played fine
+  but looked nothing like climbing.
+
+Familiar climbing itself is native code tied to the mount's movement component (`UDVehicleMovementComponent`),
+which reads fields the player's component doesn't have. So reusing it was ruled out, and a mount's riding
+animation wouldn't suit the player anyway.
+
+### The source animations: Mixamo
+
+Free, from mixamo.com, downloaded to `%USERPROFILE%\Downloads\Mixamo` (FBX Binary, 30 fps, In Place). Skins
+included are fine: only the animation is used. Used now:
+- `Climbing Up Wall` → `FC_ClimbUp`: the climbing loop, played backwards for climbing down.
+- `Braced Hang Shimmy` → `FC_ShimmyL`, and `Braced Hang Shimmy (1)` → `FC_ShimmyR`.
+
+Choose braced hangs, with feet on the wall, not free hangs from a bar. Mixamo's license allows using them in your
+own projects. Shipping them baked into a mod pak is common practice, but don't pass the raw FBX files around.
+
+Downloaded but unused: Climbing Down Wall, hanging idles, climbing to the top, drops. `Climbing Down Wall` is the
+obvious fix for climbing down (section 9).
+
+### Steps (`tools/anim/build.ps1`)
+
+1. **Skeletons from the paks.**
+   - `read_skeletons.py` reads the `*_Skeleton` assets, extracted with English VO's `paktool.ps1`, and writes each
+     one's bones, hierarchy and rest pose as JSON (`build_inputs/skeletons/`).
+   - There are 41 player skeletons. All share the same core bone names (UE mannequin style: `pelvis`, `spine_01..03`,
+     `clavicle_l`, `upperarm_l`, `thigh_l`, `calf_l`, `foot_l`, ...), with different proportions and heights.
+   - The skeletons can also be dumped live from the mod, but this needs every character unlocked; reading the paks
+     doesn't.
+2. **Blender: rebuild the skeleton.** `build_skeleton_fbx.py` (+ `fcskel.py`) makes an armature matching the game
+   skeleton exactly and exports FBX.
+3. **Blender: retarget.** `retarget_blender.py` maps Mixamo bones to the game bones:
+   - Each mapped bone follows its Mixamo counterpart's **world rotation** from the source rest pose. The game
+     skeletons rest in an A-pose and Mixamo in a T-pose, so each target bone's rest rotation is first aligned to
+     where the Mixamo bone points.
+   - The pelvis moves like the Mixamo hips, scaled by hip height. That's how one animation fits every character
+     height.
+   - The hips are centred sideways: the Mixamo loop held them about 15 cm off-centre, which made the left and right
+     reaches uneven.
+   - Unmapped bones (twists, hair, accessories) keep their rest pose.
+   - Besides the FBX, it writes a **limb table** per animation (`<anim>.limbs.txt`). Each frame (30 fps) holds the
+     component-space positions of the hands, feet, lowerarms, calves and thighs. The mod reads these to know where
+     each limb is at any animation time, without evaluating the animation itself.
+   - An experiment that's off by default: `FC_LEG_SHIFT` shifts the climbing loop's hips and legs by a fraction of
+     the loop (section 7).
+4. **Unreal 5.3.2, headless** (`tools/anim/ue.ps1`, project `tools/anim/project/FCAnim.uproject`, the engine from
+   the English VO setup at `~/Epic Games/UE_5.3`). Python scripts in `project/Scripts` import the skeleton and the
+   animations (`import_skeleton.py`, `import_anim.py`), verify them against the retarget's `check.json`, and build:
+   - **`FC_IK`**, an animation blueprint for the mesh's **post-process** slot, made by the editor plugin
+     `tools/anim/plugin/FCAnimTools` (C++, `UFCAnimToolsLibrary::BuildClimbIK`). Unreal's Python API can't build
+     anim graphs. The graph:
+     - plays the input pose;
+     - blends in the climbing loop and the two shimmies by variables (time, weight, side time, side weight, side
+       direction);
+     - runs a two-bone IK node per hand and foot (target and joint in world space, alpha starting at 0);
+     - runs an IK Rig node (`FC_LegRig`) for the legs.
+   - **`FC_LegRig`**, an IK Rig (`BuildLegRig`): a full-body solver (PBIK) for the legs with one-way knees (preferred
+     angles) and ankles held within ±20° of the animation, so the feet turn with the shins. Goals are
+     `fc_foot_l` / `fc_foot_r`.
+   - Building the plugin needs a workaround: the installed UE 5.3 toolchain is pinned to work with the newer Visual
+     Studio (`build_plugin.ps1`).
+5. **Cook and pak.** Cooked with the 5.3 editor, then packed with English VO's `pakwriter.py` into
+   `zz_FreeClimb-WindowsClient_P.pak` (under `/Game/FreeClimb/<skeleton>/`).
+
+```powershell
+tools\anim\build.ps1 -Skeletons ch_dana_mesh_body_Skeleton,ch_othello_mesh_body_Skeleton   # default: all skeletons
+```
+
+`FC_IK` also has 22 "modify bone" nodes for the hold-based climbing (section 11), and is built for 40 skeletons. Only
+Dana and Othello have the animations of v0.61 (`-Animated`; about 3 minutes per skeleton).
+
+---
+
+## 5. Animation and IK at runtime
+
+### Loading and attaching
+
+- **Loading.** The mod loads its assets from the pak with `AssetRegistryHelpers` / `LoadAsset_Blocking`. That works
+  even though the game's asset registry doesn't list them.
+- **Keep loaded assets referenced.** Nothing in the game references them, so the garbage collector freed the
+  climbing animation and the next replay read freed memory, a crash. The mod now holds them.
+- **Montages are a fallback only.** First attempt: play the climb as a dynamic montage in the `FullBody` slot. The
+  game's own action-state changes (every few seconds) interrupted it, and the pose rocked back and forth while
+  hanging still.
+- **The post-process slot is the main route.**
+  - Body meshes don't use it (only faces do, for lip sync), so FC_IK goes there and runs after the game's animation.
+    Nothing in the game can interrupt it.
+  - Setting `PostProcessAnimBlueprint` on the mesh asset only takes effect when a character spawns. Switching party
+    members doesn't respawn anyone.
+  - So the mod creates the post-process instance on the live mesh itself and toggles the mesh's
+    `bDisablePostProcessBlueprint` off and on, the engine's own init path.
+  - A full animation reset (`InitAnim`) was avoided: the game links a physics layer
+    (`DsAnimLayerInterface_Physics`), and a reset could break it.
+- **Driving it.** The mod writes the blueprint's variables (climb time and weight; shimmy time, weight and
+  direction) and the IK nodes' fields directly.
+  - Fields are found by name, case-insensitively: the reflected field is `alpha`, not `Alpha`. An early
+    case-sensitive lookup bound nothing, so the nodes stayed at full strength with their targets at the world origin:
+    a splayed pose and a crash.
+  - The leg rig's goals live in a TArray inside the node. Its memory is looked up again on every use, because the
+    game can rebuild it (a teleport did, and the stale pointer crashed).
+
+### What v0.61 fixed
+
+Found by comparing the limb tables with the bench recordings:
+- **Playback far too fast.** The loop follows the distance climbed, and the clip only covers 51 cm/s on Dana and 69 on
+  Othello. At `ClimbSpeed = 180` it played 3.5x and 2.6x too fast: a hand reach took 0.15 s and the hips swung 40 cm
+  at 1.3 Hz. Speed is now a tempo (`ClimbTempo`), the same playback pace for everyone. **43 of the 45 bench runs before
+  this were at 180**, so the looks rejected in section 7 were mostly judged at that pace.
+- **Limbs took hold short.** The target smoothing (25/s) trailed a fast reach by 20 cm or more. The target is now
+  carried along with the animation's own movement, and only the corrections are smoothed.
+- **Planted feet floated 8 cm.** A foot was pinned while still `IKFootLiftOff` off the rock (bench: 20.0 cm from the
+  rock, not 12). It is now pinned on the rock.
+- **Shimmy body and hands out of step.** The hands step every `ShimmyStride` (90 cm), but the body clip ran by its own
+  feet, one loop per 43-59 cm (bench: hips 1.61 Hz, hands 1.05 Hz). It now runs one loop per stride, `ShimmyPhase`
+  (0.14) behind the hands.
+- **Snapping across on diagonals.** A hand let go of far behind the body crossed in about 5 frames (18.6 m/s). It now
+  gathers speed over the reach (7.3 m/s at most).
+- **Feet stuck to the wall after a climb.** The blend-out lowered the hands' IK but not the leg rig's.
+
+### The climbing loop (`Gait = 0`, the current mode)
+
+**Loop speed follows the movement.** The loop advances by the distance the body actually moved along the wall,
+divided by the speed the animation's gripping limbs push the body (measured from the limb tables). Planted hands and
+feet then stay put while the body passes them. Going down, the loop plays backwards. When still, it holds.
+
+**Choosing the gait.** Mostly up or down plays the climbing loop; mostly sideways plays the shimmy. Only one plays
+at a time (they put limbs in different places, and blends stretched them), with a little hysteresis around 45° so
+the gait doesn't flicker.
+
+**Each limb's target, per frame.**
+- The base spot is the limb table's position at the current loop time, through the mesh's component-to-world
+  transform.
+- **Hands:** pulled toward shoulder width (`IKHandSpread` 17 cm, `IKHandNarrow` 0.8). The animation's hands were
+  wide, like a wide-grip pull-up.
+- **Feet:** raised toward the hips (`IKFootLift` 22 cm) and pulled toward the middle (`IKFootNarrow` 0.3), which
+  bends the legs (from the Genshin reference). Feet are found on the rock from the wall surface, so they never float.
+- **Diagonals:** hands are shifted toward the side of travel by up to `DiagReach` (50 cm), scaled by how much of the
+  climb is sideways and eased. Feet get 60% of that. Without this, the hands reached straight up on a diagonal.
+- **Reaching the rock:** a trace along the wall normal, within `IKReach` (45 cm). Hands sit `IKHandGap` (4 cm) off
+  the rock, feet `IKFootGap` (12 cm).
+
+**Planting.**
+- While the table marks a limb as gripping, it is pinned where it took hold.
+- **Re-planting:** a pinned limb lets go and re-plants once it's too far from its animated spot, or drifts sideways:
+  hands after 20 cm (`IKSideSlip`); feet after falling 30 cm behind or 15 cm sideways (`IKFootSlip`).
+- **Reach limits:** a foot stays within `IKLegMax` (85%) of the leg's length from the hip, and a hand within
+  `IKArmMax` (85%) of the arm's length from the shoulder. A limb past its limit slides along the rock toward the
+  reachable circle and lets go, instead of being dragged straight. The arm limit fixed the straight arms when
+  climbing down, where a hand grips near the shoulder and the body moves away from it.
+
+**Joints.**
+- **Elbows** aim 45 cm below the hand, `IKElbowOut` (30 cm) out to their own side, and 8 cm off the rock. Aiming
+  them straight out from the wall folded them backwards on low reaches.
+- **Legs** go through the full-body leg rig (`LegSolver` 1): the knees only hinge forward, and the ankles follow
+  the shins. With the two-bone node (`LegSolver` 0), knees aim from the animated knee, 15 cm toward the rock and
+  10 cm out (`IKKneeIn`, `IKKneeOut`). Every other aim tried folded a knee backwards somewhere.
+
+**Shimmy.** The hands go hand over hand on fixed holds along the wall:
+- The leading hand reaches a stride ahead (`ShimmyStride` 90 cm) in the first 40% of the step. The trailing hand
+  then comes over to `ShimmyHandGap` (35 cm) from it.
+- The steps are timed from the sideways distance actually travelled, summed frame by frame. Projecting the world
+  position onto the wall direction jumped by metres far from the world origin and made the limbs twitch.
+- Each foot steps just after its own hand, so hands and feet open wide together and gather together: three points
+  on the rock at a time. Feet gather to `ShimmyFootGap` (30 cm) apart.
+
+---
+
+## 6. The test bench
+
+The bench records a climb in game and scores it, so changes can be compared without playing the opening each time.
+
+**Running it.** F11, or a file `Mods\FreeClimb\bench.go`, starts it. The bench:
+1. teleports to a saved home spot (`bench/home.txt`: position and facing);
+2. walks into the wall itself (fake key input doesn't move the character);
+3. climbs a fixed 24-second route with no player input: still, up, up-right, right, down-left, down, up-left, left,
+   still. Climbing is free while it runs (`BenchFreeStamina`).
+
+**What it records.** Every frame, to `Mods\FreeClimb\bench\run_N.csv`:
+- input, climb state, location, wall normal, capsule radius;
+- the rock distance behind the capsule;
+- the IK targets, and which limbs are moving;
+- the world positions of 21 bones.
+
+The header records all settings.
+
+**Tools** (`tools/bench/`):
+- **`run.sh <label> [Setting = value ...]`** writes `tune.txt`, starts the bench, waits for it to finish (it counts
+  "bench: finished" lines in the log), copies the CSV and runs the analysis.
+- **`analyse.py`** scores each segment:
+  - body sway, bob, in/out movement, shoulder roll and tilt;
+  - planted-limb drift (meaningful only in the procedural gait, which reports planting);
+  - jerk, leg and arm stretch, knee and elbow angles;
+  - reversed knees and elbows pointing away from the wall;
+  - points inside the rock, knees in the rock, thigh splay, crossed feet.
+
+  It also draws stick-figure sheets, seen from the side and facing the wall, and prints a one-line `SUMMARY`.
+- **`diag.py`** shows per-limb drift, target movement, how far each bone misses its target, and step counts.
+- **`redeploy.ps1`** builds, force-closes the game, installs, relaunches and restores the window.
+- **`restore_game.ps1`**: the game starts minimized; this brings it forward.
+
+**Getting into the world by computer use** (1456×819 coordinates): OK on the "save corrupted" notice (732, 500),
+wait 5 s; title screen (728, 655), wait 4 s; Continue (736, 576), wait 25 s.
+
+**Build folder.** It must be configured from this project's `native` folder; `redeploy.ps1` checks. The one used up to
+v0.60 pointed at a scratch copy of the source, so edits made here would not have been built.
+
+**For the hold-based climbing:** `holds.py run.csv` compares the drawn hands and feet with their holds. The setting
+`BenchPlan` picks the route (0 every direction, 1 up and over the top, 2 jumps, 3 stop and go, 4 hang still for a minute), and `BenchCam` turns the
+camera by that many degrees from looking straight at the wall (60-75 gives a side view). Both go in `tune.txt`. Since
+v0.70 the bones are read before the character is moved; before that they lagged a frame behind (0.6 cm at 90 cm/s).
+
+**Lesson.** The numbers caught real bugs: knees in the rock, crossed feet, stretched arms, the stale-recording bug.
+They did not predict whether something *looks* right. Several changes that scored better looked worse in game. Use
+the bench for regressions and the stick figures for a first look, but judge the look in game.
+
+---
+
+## 7. Dead ends
+
+Each was tried in game and rejected. They're kept in the code behind settings where cheap.
+
+- **The game's own animations** (parkour vaults, rider climbs): they play fine but don't look like climbing.
+- **Reusing familiar climbing** with an invisible mount: the riding animation doesn't suit it, and the mount's code
+  isn't usable on the player.
+- **A procedural gait** (`Gait = 1`): the mod picks every hold and step order in any direction, and the animation
+  only supplies a held posture.
+  - The body looked robotic and stiff, and the limbs springy.
+  - Body sway tuned on the bench was either too much or too little.
+  - Knee aiming never looked right: thighs splayed 180° flat along the wall, or knees pointed straight into the
+    rock.
+  - Explicit knee splay angles (`KneeMode` 3, `KneeSplay`, 30–60°, with a rock-clearance check) scored well but
+    looked wrong.
+- **Rolling the body toward diagonals** (`DiagRoll`): the vertical climb played with the body rolled 45° (then 20°)
+  toward the direction of travel. Any roll looked odd.
+- **Running the feet ahead of the arms** (`FootLead`) to pair each hand with the opposite leg: the IK feet fought the
+  animation's legs, and the legs barely moved.
+- **Shifting the climbing loop's leg keyframes half a loop** in the retarget (`FC_LEG_SHIFT`), to the same end:
+  - Legs only: the hips' sway belongs to the legs' motion, so the feet swung into each other's lanes.
+  - Legs with the hips: coherent in the numbers, but still didn't look right.
+  - The real fix for that pairing is likely an animation that already has it (section 9).
+- **The two-bone knee aim variants** (`KneeMode` 1, aims from the leg's middle or the foot): knees folded backwards
+  whenever a foot was high.
+
+---
+
+## 8. Crashes found
+
+- **Stale leg-rig goal pointer** (fixed in v0.50): ending a climb in the same frame as a teleport wrote to the rig's
+  goal array after the game had rebuilt it. Now looked up on every use.
+- **Garbage-collected climbing animation** (fixed in v0.11.1): see section 5.
+- **IK nodes left at full strength** (fixed in v0.12.2): the case-sensitive field lookup, see section 5.
+- **Not Free Climb:** twice the game crashed while loading, inside UE4SS's Lua side (a hook reading an object no
+  longer valid on a loading thread). Free Climb's Lua part only sets keys, so the cause is likely another Lua mod
+  (Auto Clear's Blueprint hooks, or the Lua timers in English VO and Sprint Jump Momentum). UE4SS overwrites its
+  log on the next start, so save `UE4SS.log` before relaunching to find out which.
+
+Crash dumps are in `DS\Saved\Crashes`. `cdb.exe` from the Windows Kits with the build directory as symbol path
+gives Free Climb's frames by name: `cdb -z UEMinidump.dmp -y <build dir> -c ".ecxr; kn 20; q"`.
+
+---
+
+## 9. Open issues and next steps
+
+**Hold-based climbing (the current mode)**
+- Only Othello and Dana are tested in game (her skirt sits fine over a raised knee); the others only offline.
+- Fingers keep the pose of the game's animation; they don't grip.
+- Ledges still jolt some characters offline (worst 49 g, Jerome).
+
+**Animation-led climbing (v0.61, `HoldClimbing = 0`)**
+- **Climbing down** plays the climb-up loop backwards. The arm limit helps, but the downloaded
+  `Climbing Down Wall` would be the proper fix. That needs a third clip in FC_IK (plugin change) and a gait switch
+  in the mod.
+- **Hand/leg pairing** (judge again at the v0.61 speed first; the clip moves opposite hand and foot together, a normal
+  climbing rhythm): in the Mixamo loop, a hand reaches while the *same-side* leg pushes. The goal is the
+  opposite leg. The leg-shift attempts didn't work (section 7). A climbing animation that already has that rhythm
+  would fix it at the source.
+- **Diagonals** snap to the closer gait, with the hands reaching sideways. In the v0.61 bench the hands are planted only
+  10-40% of the time on them (about 70% straight up): they slide along the rock. A proper fix would be dedicated diagonal
+  animations: a paid 8-direction climbing pack, after checking its license allows redistribution in a mod pak.
+- **Climbing over the top:** a plain 0.8 s move, not animated yet. Candidates: Mixamo `Climbing To Top` or
+  `Braced Hang To Crouch`.
+- **Hang idle:** when still, the climbing loop just holds a frame.
+- **Shins in the rock:** on bumpy rock a shin can pass into it. A trace along each leg could pull it back.
+
+**Release**
+- Decide what climbing does with attacks and dodges: block them, or end the climb.
+- Invisible walls (BlockingVolume is WorldStatic) and things that shouldn't be climbable.
+- Use the game's key bindings instead of the fixed X / B.
+- Install without `-DebugKeys`, and package a release zip like the other mods. Check first that the pak may be shared:
+  it holds retargeted Mixamo animations (only `HoldClimbing = 0` uses them).
+
+## 10. The hold-based prototype
+
+`prototype/index.html` is a browser page (open it directly, or serve the folder) where a stick figure with the real
+proportions of any character climbs a bumpy wall. It exists to judge the motion before porting anything.
+
+- `solver.js` is the logic only, meant to be ported to `dllmain.cpp`. `rigs.js` comes from `tools/anim/rig_dims.py`.
+  `probe.js` holds the checks: load it in the page's console, then `probe()`, or `sheet(...)` for a contact sheet.
+- Rule: **a planted hand or foot never moves.** Input only decides where the next free limb goes, and the body's pose
+  is worked out from the holds. There are no gaits, so a change of direction keeps every current hold.
+- All lengths are shares of the arm or leg. (v0.61 uses fixed cm: a leading shimmy hand aims 72 cm out, and Dana
+  reaches about 47. That is why she looks worse than Othello.)
+- Why the old `Gait = 1` looked robotic although its holds were fixed: the hips played the same 24 x 27 cm wobble in
+  every direction, unrelated to the limbs, and at 180 cm/s each step took 0.20-0.26 s.
+- **Keep the body well away from the wall** (hips 0.55 leg lengths, chest 0.78 arm lengths). At 0.3 and 0.5 it looked
+  like a spider: there is no room for a bent knee in front of the body, so the rock forces it sideways. Turning the
+  knee angle alone changed nothing (sideways knee offset 0.33 of the leg either way); distance cut it to 0.14, and the
+  elbows from 0.33 to 0.16. It also halved the joint flicks. `splay()` in `probe.js` measures this.
+- **Slopes** (`Slope` slider, and `Changing slopes`: a wall bending 90 > 70 > 55 > 45 > 75 > 95 > 110 > 125 degrees
+  from level). The gait is the same everywhere; `posture()` shifts a few distances:
+  - ramps (below about 78): hands lower, body over the feet, 25% quicker. Heels stay level behind the toes;
+  - overhangs (above about 95): hips hang out and the chest is pulled in, so the torso ends up near vertical; feet
+    higher and wider, up to 40% slower, and one limb at a time so that three always hold;
+  - past `Steepest climbable` (130): holds on and can climb down, but goes no further. The mod's limit today is 155
+    (`MinWallNormalZ` -0.9); 130 would be about -0.64.
+- **Holds belong to the world, not to the body's frame.** The frame turns with the rock around the body (5/s), and
+  holds, swing targets and the angle of each planted hand and foot are brought into it every step (`follow()`).
+- **The only question asked of the rock is `wall.at(p)`**: how far is p from it, and which way is out (in the mod, a
+  short sphere sweep). Scenes: `Corners` (seen from above) and `Ledges and top` (seen from the side). What edges needed:
+  - the frame is carried by a point at hip distance from the rock, not on it (the mod's capsule). On the rock it caught
+    in every inside angle;
+  - the next hold is found by walking along the rock, across the direction of travel first and then along it. In the way
+    of a roof, the place just past it; too far, the furthest in reach. Measured from where the chest really is;
+  - **pull up first, then reach once.** A limb never gives up ground it has gained, and won't take a step smaller than
+    `Smallest step` (0.45 arm lengths). Instead the body pulls on past its usual place (`pull`, `lead`) until the next
+    proper hold is in reach; it eases off while a leg is nearly straight, but never for more than half a second. Before
+    this, limbs shuffled for whatever they could get and ledges took up to four times the steps of a plain wall;
+  - just below a lip, a hand goes over it and holds on top;
+  - **letting go of the stick at an edge means hold still** (`edge`): no settling into a resting pose, the pull stays, a
+    reach under way finishes. Settling there undid the progress, so a player who tapped the stick never got up;
+  - at full stretch the end of a reach slows down, so the body arrives with the hand;
+  - floors and roofs count little in which way the body faces, or the climber lies down on a ledge;
+  - a reach swings out in one arc around whatever is in between, and elbows and knees turn at most 13 rad/s.
+- **Over the top is one move** (`startTop()`, 1.35 s): both hands on level rock and room to stand and walk off behind
+  them. Hands stay planted while the body presses up, one foot steps onto the edge, then the other, then the hands let
+  go. Left to the normal climbing rules it became a 14 s crawl. A ledge too narrow to walk on is climbed past.
+- **Feet not too low** (`Leg length used` 0.64). At 0.70 the trailing leg ran out of length going up and jolted the hips
+  (4.6 g, now 1.4 on a vertical wall). The largest characters still take up to 5.6 g somewhere on the changing wall.
+- Checked on all 40 skeletons: random steering on flat, 60 and 125 degrees and on grip points, 45 s each way round the
+  corners, and the ledges up to standing on top, holding up steadily and with three stop-and-go patterns. No planted limb
+  slips and everyone gets to the top every time. On the corners hands or feet pass each other for a few frames, and a
+  knee or elbow is briefly in the rock. Worst hip jolts: 25 g at a ledge (Little Lute), 23 g on a corner (Viola).
+  `probe.js`: `all40().then(r => console.log(sum(r)))`, `steps(name)`, `spikes(...)`, `section(...)`.
+- **Proportions are the game's.** The visible body meshes of Dana and Othello have exactly the bone lengths and pose of
+  their skeleton files, and Othello measured in the game matches his at 1.05x. Dana: hips at 85 cm of about 155 to the
+  top of the head; her dress hides the top 25 cm of her legs, which is why they look longer on a bare figure.
+- Jumps and stepping between climbing and walking were added afterwards. Climbing down over an edge from the top is not
+  covered.
+
+## 11. Hold-based climbing in the mod (v0.70)
+
+`HoldClimbing = 1` (the normal value) uses it, 0 is v0.61. Four files, all compiled into `dllmain.cpp`:
+
+- **`solver.h`**: `solver.js` line by line in C++. `test/parity.cpp` against the prototype page: at most 0.0006 cm apart.
+  It works in right-handed [x, height, z]; Unreal is left-handed, so `to_solver` / `to_ue` swap Y and Z.
+- **`rock.h`**: the solver asks how far any point is from the rock, which a game trace can't answer. So short line traces
+  spread through the open air around the climber, each hit becomes a small disc of surface, and the discs fill a grid of
+  signed distances. What it needed:
+  - sums that don't depend on the order of the hits, and near an edge the average plus or minus the spread (inside or
+    outside corner). Otherwise the distance had the wrong sign beside ribs (jolts of 161 g, people stuck);
+  - traces along the grid's diagonals near rock, and surfaces seen edge-on from afar treated as air;
+  - a budget per frame. The rock around a wall is looked at before grabbing it, and remembered.
+- **`climb_pose.h`**: from hips, chest, holds, elbows and knees to the rotation of 22 bones. Elbow and knee hinges come
+  from the rest pose; the hand turns at most 95 degrees at the wrist, and the twist is shared with the forearm.
+- **`hold_mode.h`**: the part that talks to the game, and the settings file.
+
+**Posing.** The post-process blueprint `FC_IK` has a `ModifyBone` node per bone (component space, replace; position only
+for the pelvis and upper arms). The mod moves the actor, then writes alpha, position and rotation into the nodes, so
+drawn hands match their holds in the same frame.
+
+**`settings.txt`** (in the mod's folder, written by the mod when missing): all 23 sliders of the prototype plus
+`HoldClimbing`, each with its explanation, normal value and range. Read again within half a second of being saved, also
+while climbing. Values are clamped, and unknown names and things that aren't numbers are ignored and named in the log.
+
+**Measured in game (Othello and Dana, about 110 fps):**
+- drawn hands and feet at most 0.01 cm from their holds, planted ones never moving, on all four bench routes;
+- 0.4-0.6 ms per frame while climbing. Grabbing a wall costs up to 12 ms once when it wasn't looked at before;
+- 15 m straight up and over the top; three climbing jumps; jumping off; climbing down to the floor.
+
+**Offline (`test/run.sh`), 40 characters:** nobody slips on slopes and corners (up to 1.5 cm, rarely, on ledges), all get
+on top, nobody ends up inside the rock. Drawn planted hands and feet within 1 cm.
+
+**Rounded edges.** The move over the top used to wait until both hands lay on nearly level rock. On the rounded edge at
+the bench wall Dana's hands stopped just short of that, and she lay flat on her stomach for two seconds. The prototype
+only had sharp edges, so it never showed. Now the move starts once one hand is over the bend, the other no more than 0.7
+arm lengths below the top, and there's level ground to stand on close by (at most 0.55 leg lengths above the hips). During
+the move the hips don't go further than 0.85 leg lengths from a foot that still stands. `test/round_test.cpp`, edge radii
+8 to 220 cm, all 40: time spent lying flat from up to 1.5 s on average to at most 0.04 s. Some characters still jolt in the
+move (worst 30 g, Awaken Lute).
+
+**Idle animations on the wall (fixed in v0.71, both climbing modes).** The game plays a random idle action, voice line
+included, when the character stands still. The function at `0x1445dc630`, called from the character's tick, compares
+`MotionDataAsset.WorldMotionWaitTime` (7 s for Othello) with its own count of the time at character `+0x1C24`. On a wall
+it thought the character stood still all the time: 7 s of quiet, about 10 s of idle action, over and over. In the log that
+shows as "game asked 26" (`CLIENT_ACTION`). While climbing the mod sets the wait to 1e9 s. It only uses the reflected
+property, not the counter, whose offset could move in a game update. The counter runs on during the climb, so the wait is
+restored only once the normal time has passed after it. Tested with Othello: 93 s of hanging without an action, and the
+first idle on the ground 7 s after getting off.
+
+**Beware:** `Windows.h` defines `far` and `near` as empty macros, which turns variables of that name into syntax errors.

@@ -1,0 +1,789 @@
+// Hold-based climbing: the logic only, no drawing, so it can be ported to native/dllmain.cpp almost line for line.
+//
+// The rule everything follows from: a planted hand or foot does not move. Input never moves the limbs or the body
+// directly. It only decides where the next free limb goes; the body's pose is then worked out from the holds.
+//
+// Space: centimetres. World points are [x, height, toward the viewer]. The body has its own frame on the wall: side (the
+// climber's right), u (up the wall), n (out of it), and the pose is worked out in it. The frame turns with the rock, so
+// everything that belongs to the rock (holds) is kept in world space and brought into the frame every step.
+// The only question asked of the rock is wall.at(p): how far is p from it, and which way is out. In the mod that is a
+// short sphere sweep.
+// Slope is in degrees from level ground: 50 = about the steepest the game lets you walk, 90 = vertical, more = overhang.
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- settings. Lengths are shares of a limb, never cm.
+  const SETTINGS = [
+    // key, label, default, min, max, group, what it does
+    ['slope', 'Slope', 90, 35, 155, 'Slope', 'Degrees. 50 = about the steepest walkable ground, 90 = vertical, more = overhang'],
+    ['course', 'Scene', 0, 0, 3, 'Slope', '0 = one slope, 1 = changing slopes, 2 = corners, 3 = ledges and the top'],
+    ['adapt', 'Posture follows slope', 1, 0, 1.5, 'Slope', '0 = the same posture on every slope'],
+    ['steepest', 'Steepest climbable', 130, 95, 155, 'Slope', 'Degrees. Beyond this the climber can hold on and climb down, but not go further'],
+    ['speed', 'Speed', 0.9, 0.3, 2, 'Rhythm', 'Leg lengths climbed per second'],
+    ['stride', 'Stride', 1.2, 0.5, 1.7, 'Rhythm', 'How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves'],
+    ['handDelay', 'Hand follows foot', 0.25, 0, 0.6, 'Rhythm', 'How long after the foot lifts the hand goes. 0 = together'],
+    ['airTime', 'Reach duration', 0.72, 0.35, 0.95, 'Rhythm', 'Share of a step the limb is in the air. Lower = snappier, with a pause on the hold'],
+    ['surge', 'Surge', 0.6, 0, 1, 'Body', '0 = glides at constant speed, 1 = only rises when a limb pushes or pulls'],
+    ['weight', 'Weight shift', 0.55, 0, 1.2, 'Body', 'Hips move over the foot that carries the weight'],
+    ['lean', 'Lean', 0.8, 0, 1.3, 'Body', 'Torso lines up from the feet to the hands'],
+    ['twist', 'Chest turn', 0.8, 0, 1.4, 'Body', 'Shoulder rises and turns in with the reaching hand'],
+    ['hipTurn', 'Hip turn', 0.6, 0, 1.4, 'Body', 'Hips tilt and open with the higher foot'],
+    ['follow', 'Firmness', 10, 4, 22, 'Body', 'How tightly the body follows. Low = heavy and loose, high = stiff'],
+    ['hipsOut', 'Hips from wall', 0.55, 0.16, 0.75, 'Posture', 'In leg lengths'],
+    ['chestOut', 'Chest from wall', 0.78, 0.2, 0.9, 'Posture', 'In arm lengths'],
+    ['handHeight', 'Hand height', 0.5, 0.1, 0.85, 'Posture', 'Resting height of the hands above the shoulders, in arm lengths'],
+    ['footDrop', 'Leg length used', 0.64, 0.4, 0.85, 'Posture', 'Resting depth of the feet below the hips, in leg lengths'],
+    ['footWidth', 'Feet apart', 1.4, 0.8, 3.2, 'Posture', 'In hip widths'],
+    ['kneeSplay', 'Knees out', 12, 0, 85, 'Posture', 'Degrees. They open further by themselves when the rock is in the way'],
+    ['elbowOut', 'Elbows out', 20, 0, 85, 'Posture', 'Degrees. 0 = elbows hang straight down'],
+    ['minStep', 'Smallest step', 0.45, 0, 0.8, 'Limbs', 'In arm lengths. A limb waits for the body to pull up rather than take a smaller step than this'],
+    ['lift', 'Lift off rock', 0.15, 0.02, 0.35, 'Limbs', 'How far a moving hand or foot comes away from the rock'],
+    ['holds', 'Grip points', 0, 0, 1, 'Wall', '0 = grab anywhere, 1 = only generated grip points'],
+    ['spacing', 'Grip spacing', 24, 12, 45, 'Wall', 'cm between generated grip points'],
+    ['bumps', 'Bumpiness', 7, 0, 18, 'Wall', 'cm'],
+  ];
+  const defaults = () => Object.fromEntries(SETTINGS.map((s) => [s[0], s[2]]));
+
+  // ---------------------------------------------------------------- math
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const len = (a) => Math.sqrt(dot(a, a));
+  const norm = (a) => { const l = len(a); return l > 1e-6 ? mul(a, 1 / l) : [0, 0, 0]; };
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const mix = (a, b, t) => a + (b - a) * t;
+  const ease = (t) => { t = clamp(t, 0, 1); return t * t * t * (10 + t * (6 * t - 15)); };   // minimum jerk
+  const ramp = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const decay = (rate, dt) => 1 - Math.exp(-rate * dt);
+
+  // A value that chases a target with a little weight to it
+  class Spring {
+    constructor(x = 0) { this.x = x; this.v = 0; }
+    to(target, w, dt, z = 0.85) {
+      this.v += (w * w * (target - this.x) - 2 * z * w * this.v) * dt;
+      this.x += this.v * dt;
+      return this.x;
+    }
+  }
+
+  // ---------------------------------------------------------------- the wall
+  // A line in two dimensions, stretched along the third: seen from the side (height, toward viewer) for slopes, ledges
+  // and the top, seen from above (x, toward viewer) for corners. Rock is behind it, edges are slightly rounded, and
+  // there are bumps on top.
+  const RAD = Math.PI / 180, UP = [0, 1, 0], EDGE = 5;
+  const COURSE = [[350, 90], [300, 70], [350, 55], [350, 45], [300, 75], [300, 95], [350, 110], [400, 125], [200, 100]];   // cm, degrees
+  const LOOP = COURSE.reduce((a, c) => a + c[0], 0), BEND = 130;
+  const courseAngle = (s) => {
+    s = ((s % LOOP) + LOOP) % LOOP;
+    for (let i = 0; i < COURSE.length; i++) {
+      if (s < COURSE[i][0]) { const next = COURSE[(i + 1) % COURSE.length][1], left = COURSE[i][0] - s; return mix(COURSE[i][1], next, ramp(BEND, 0, left)); }
+      s -= COURSE[i][0];
+    }
+    return COURSE[0][1];
+  };
+  // turtle line: [length, direction in degrees] from a start; direction 0 = along the first axis, + = toward the viewer
+  const turtle = (from, legs) => { const out = [from]; for (const [l, a] of legs) { const p = out[out.length - 1]; out.push([p[0] + l * Math.cos(a * RAD), p[1] + l * Math.sin(a * RAD)]); } return out; };
+  const FAR = 6000;
+  const LINES = {
+    0: (P) => { const t = P.slope * RAD, u = [Math.sin(t), -Math.cos(t)]; return [[-FAR * u[0], -FAR * u[1]], [FAR * u[0], FAR * u[1]]]; },
+    1: () => {
+      const legs = []; let back = [0, 0];
+      for (let s = -2 * LOOP; s < 4 * LOOP; s += 10) { const a = courseAngle(s + 5), prev = legs[legs.length - 1]; if (prev && Math.abs(prev[1] - (a - 90)) < 1e-9) prev[0] += 10; else legs.push([10, a - 90]); if (s < 0) back = [back[0] + 10 * Math.sin(a * RAD), back[1] - 10 * Math.cos(a * RAD)]; }
+      return turtle([-back[0], -back[1]], legs);
+    },
+    // from above, going right: an outside corner, inside, a shallow inside, a sharp outside. Left: shallow outside, inside, outside
+    2: () => {
+      const right = turtle([0, 0], [[230, 0], [260, -90], [260, 0], [240, 50], [260, -60], [260, 10], [FAR, 0]]);
+      const left = turtle([0, 0], [[230, 180], [240, 180 + 55], [220, 180 - 35], [260, 180 + 60], [FAR, 180]]);
+      return left.slice(1).reverse().concat(right);
+    },
+    // from the side, going up: a jutting ledge, a step back, a narrow ledge, a ramp, then over the top onto level ground
+    3: () => turtle([-FAR, 0], [[FAR + 330, 0], [30, 90], [28, 0], [48, -90], [300, 0], [40, -90], [260, 0], [16, 90], [14, 0], [16, -90], [220, -15], [160, 8], [FAR, -90]]),
+  };
+  const curves = {};
+  function makeCurve(key, pts) {
+    if (curves[key]) return curves[key];
+    const seg = [], arc = [0];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const d = [pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]], l = Math.hypot(d[0], d[1]);
+      seg.push({ a: pts[i], d: [d[0] / l, d[1] / l], n: [-d[1] / l, d[0] / l], l }); arc.push(arc[i] + l);
+    }
+    const distTo = (g, x, y) => { const t = clamp((x - g.a[0]) * g.d[0] + (y - g.a[1]) * g.d[1], 0, g.l); return Math.hypot(x - g.a[0] - t * g.d[0], y - g.a[1] - t * g.d[1]); };
+    const CELL = 60, cells = new Map();
+    const near = (x, y) => {                                                           // the segments that can be nearest anywhere in this cell
+      if (seg.length === 1) return [0];
+      const i = Math.floor(x / CELL), j = Math.floor(y / CELL), k = i * 100003 + j;
+      let c = cells.get(k);
+      if (!c) { const m = [(i + 0.5) * CELL, (j + 0.5) * CELL], D = seg.map((g) => distTo(g, m[0], m[1])), lim = Math.min(...D) + CELL * 1.42; c = []; D.forEach((d, n) => d <= lim && c.push(n)); cells.set(k, c); }
+      return c;
+    };
+    // signed distance, the way out, and the place along the line
+    const at = (x, y) => {
+      let best = 1e9, bi = 0, bt = 0;
+      for (const i of near(x, y)) { const g = seg[i], t = clamp((x - g.a[0]) * g.d[0] + (y - g.a[1]) * g.d[1], 0, g.l), d = Math.hypot(x - g.a[0] - t * g.d[0], y - g.a[1] - t * g.d[1]); if (d < best - 1e-9) { best = d; bi = i; bt = t; } }
+      const g = seg[bi], e = [x - g.a[0] - bt * g.d[0], y - g.a[1] - bt * g.d[1]];
+      let n = g.n;
+      if (bt <= 0 && bi > 0) n = [n[0] + seg[bi - 1].n[0], n[1] + seg[bi - 1].n[1]];
+      else if (bt >= g.l && bi + 1 < seg.length) n = [n[0] + seg[bi + 1].n[0], n[1] + seg[bi + 1].n[1]];
+      const sign = e[0] * n[0] + e[1] * n[1] >= 0 ? 1 : -1;
+      return { d: best * sign, n: best > 1e-4 ? [(e[0] / best) * sign, (e[1] / best) * sign] : g.n, s: arc[bi] + bt };
+    };
+    const point = (s) => { let i = 0; while (i + 1 < seg.length && s > arc[i + 1]) i++; const t = s - arc[i]; return [seg[i].a[0] + t * seg[i].d[0], seg[i].a[1] + t * seg[i].d[1]]; };
+    return (curves[key] = { at, point, arc });
+  }
+  function makeWall(P) {
+    const scene = Math.round(P.course), key = scene ? scene : 'slope ' + P.slope, above = scene === 2;
+    if (!scene) delete curves[key];
+    const line = makeCurve(key, LINES[scene](P));
+    const bump = (p) => P.bumps * (0.5 * Math.sin(p[0] * 0.021 + 1.3 * Math.sin(p[1] * 0.011) + p[2] * 0.017) + 0.35 * Math.sin(p[1] * 0.033 + p[0] * 0.014 + p[2] * 0.023 + 2)
+      + 0.2 * Math.sin(p[0] * 0.071 - p[1] * 0.047 + p[2] * 0.06) + 0.12 * Math.sin(p[1] * 0.11 + 1.7 * Math.sin(p[0] * 0.06) + p[2] * 0.09));
+    // how far p is from the rock, and the way out
+    const at = (p) => { const c = line.at(above ? p[0] : p[1], p[2]); return { d: c.d - EDGE - bump(p), n: above ? [c.n[0], 0, c.n[1]] : [0, c.n[0], c.n[1]], s: c.s }; };
+    const dist = (p) => line.at(above ? p[0] : p[1], p[2]).d - EDGE - bump(p);
+    const onto = (p) => { for (let i = 0; i < 4; i++) { const c = at(p); p = sub(p, mul(c.n, c.d)); if (Math.abs(c.d) < 0.01) break; } return p; };
+    // Walk along the rock from p (on it) in direction t, around whatever edges are there. Returns a point every few cm.
+    const STEP = 4;
+    const walk = (p, t, length) => {
+      let n = at(p).n; t = norm(sub(t, mul(n, dot(t, n))));
+      const path = [{ p, n }];
+      for (let gone = 0; gone < length - 0.01;) {
+        const h = Math.min(STEP, length - gone); gone += h;
+        const q = onto(add(p, mul(t, h)));
+        if (len(sub(q, p)) < 0.35 * h) { p = onto(add(p, add(mul(n, 1.5 * h), mul(t, 0.6 * h)))); const b = at(p).n; t = norm(sub(n, mul(b, dot(n, b)))); n = b; path.push({ p, n }); continue; }   // the angle where a floor meets a wall: on up the wall
+        p = q;
+        const m = at(p).n, ax = cross(n, m), k = len(ax), c = dot(n, m);
+        if (k > 1e-6) { const a = mul(ax, 1 / k); t = add(add(mul(t, c), mul(cross(a, t), k)), mul(a, dot(a, t) * (1 - c))); }   // turn with the rock
+        n = m; t = norm(sub(t, mul(n, dot(t, n))));
+        path.push({ p, n });
+      }
+      return path;
+    };
+    const hash = (i, j, k, l) => { const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7 + l * 19.3) * 43758.5453; return s - Math.floor(s); };
+    // Grip points are made from the position alone: the same wall always has the same points, nothing is stored.
+    const gripsNear = (w, r) => {
+      const c = P.spacing, out = [], lo = w.map((v) => Math.floor((v - r) / c)), hi = w.map((v) => Math.floor((v + r) / c));
+      for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) {
+        const mid = [(i + 0.5) * c, (j + 0.5) * c, (k + 0.5) * c];
+        if (Math.abs(dist(mid)) > c) continue;
+        const q = onto([(i + 0.1 + 0.8 * hash(i, j, k, 1)) * c, (j + 0.1 + 0.8 * hash(i, j, k, 2)) * c, (k + 0.1 + 0.8 * hash(i, j, k, 3)) * c]);
+        if (Math.floor(q[0] / c) === i && Math.floor(q[1] / c) === j && Math.floor(q[2] / c) === k && len(sub(q, w)) <= r) out.push(q);
+      }
+      return out;
+    };
+    // for drawing: the rock at s along the line, v across it
+    const surf = (s, v) => { const a = line.point(s); return onto(above ? [a[0], v, a[1]] : [v, a[0], a[1]]); };
+    return { key, scene, above, at, dist, onto, walk, gripsNear, surf, start: onto([0, 0, 0]) };
+  }
+
+  // Two bones from a to b (lengths la, lb), bending toward pole. Returns the middle joint and the reached end.
+  function twoBone(a, b, la, lb, pole) {
+    let d = sub(b, a), D = len(d);
+    const dir = D > 1e-5 ? mul(d, 1 / D) : [0, -1, 0];
+    D = clamp(D, Math.abs(la - lb) + 0.1, la + lb - 0.01);
+    const x = (la * la - lb * lb + D * D) / (2 * D), h = Math.sqrt(Math.max(0, la * la - x * x));
+    let p = sub(pole, mul(dir, dot(pole, dir)));
+    p = len(p) > 1e-4 ? norm(p) : [0, 0, 1];
+    return { mid: add(a, add(mul(dir, x), mul(p, h))), end: add(a, mul(dir, D)) };
+  }
+
+  const HL = 0, HR = 1, FL = 2, FR = 3;
+  const isHand = (l) => l < 2, sideOf = (l) => (l % 2 ? 1 : -1);
+
+  class Climber {
+    constructor(rig, P) { this.P = P; this.wall = makeWall(P); this.setRig(rig); }
+
+    dirW(v) { const F = this.F; return [0, 1, 2].map((i) => v[0] * F.side[i] + v[1] * F.u[i] + v[2] * F.n[i]); }
+    dirL(v) { const F = this.F; return [dot(v, F.side), dot(v, F.u), dot(v, F.n)]; }
+    toWorld(p) { return add(this.F.o, this.dirW(p)); }
+    toLocal(w) { return this.dirL(sub(w, this.F.o)); }
+    clear(p) { return this.wall.dist(this.toWorld(p)); }                               // how far a point of the body is from the rock
+    slopeNow() { return Math.acos(clamp(this.F.n[1], -1, 1)) / RAD; }
+
+    setRig(r) {
+      this.rig = r;
+      this.A = r.upper + r.fore; this.G = r.thigh + r.shin;
+      this.reset(this.F && !this.done ? this.F.o : this.wall.start);
+    }
+
+    reset(o) {
+      o = this.wall.onto(o);
+      const n = this.wall.at(o).n, u = norm(sub(UP, mul(n, n[1])));
+      this.ride = 0.5 * this.G;
+      this.F = { o, n, u, side: cross(u, n) };
+      this.B = this.posture(); this.pace = this.B.speed;
+      this.Q = [0, 0];              // where the body belongs (the hips' place), from the frame's origin; the mod's capsule
+      this.moved = [0, 0]; this.done = 0; this.top = null;
+      this.gain = [0, 0, 0, 0]; this.short = [0, 0, 0, 0]; this.rest = 0; this.still = 0; this.ahead = [false, false, false, false];
+      this.pull = 0; this.leadDir = [0, 1];
+      this.lead = [0, 0];           // how far the body has pulled past its usual place, to get at the next hold
+      this.vel = [0, 0];
+      this.limbs = [0, 1, 2, 3].map((l) => {
+        const h = this.home(l), hold = this.holdAt(l, this.path([h[0], h[1] + this.restOffset(l)]).pop());
+        return { id: l, hold, pos: hold, off: hold.off, tip: hold.tip, eff: hold.slice(), effW: hold.w, swing: null, load: 1, pole: null, out: 0, splay: 0.6 };
+      });
+      this.pair = null; this.clock = 0; this.last = [-1, -1]; this.idle = 0; this.time = 0; this.Qh = null;
+      this.s = {};
+      for (const k of ['px', 'cx', 'lean', 'chestRoll', 'chestYaw', 'hipRoll', 'hipYaw', 'pz', 'cz', 'lookX', 'lookY']) this.s[k] = new Spring();
+      this.s.pz.x = this.B.hipsOut * this.G; this.s.cz.x = this.B.chestOut * this.A;
+      this.fix = [0, 0, 0]; this.strain = 0;
+      this.pose = this.solvePose(1 / 120);
+    }
+
+    // ---- how the slope changes the posture.
+    // Ramps: hands lower and lighter, body over its feet, quicker. Overhangs: hips hang out, arms pull the chest in,
+    // feet high and wide, slower, and one limb at a time so that three always hold.
+    posture() {
+      const P = this.P, t = this.slopeNow(), low = P.adapt * ramp(78, 48, t), over = P.adapt * ramp(95, 130, t);
+      return {
+        low, over,
+        hipsOut: P.hipsOut + 0.07 * over - 0.07 * low, chestOut: P.chestOut - 0.14 * over + 0.11 * low,
+        handHeight: P.handHeight + 0.1 * over - 0.3 * low, footDrop: P.footDrop - 0.05 * over - 0.07 * low,
+        footWidth: P.footWidth * (1 + 0.25 * over), sag: 0.08 * over,
+        speed: 1 - 0.4 * Math.min(1, over) + 0.25 * low,
+        airTime: mix(P.airTime, Math.min(P.airTime, 0.48), Math.min(1, over)), handDelay: mix(P.handDelay, 0.5, Math.min(1, over)),
+        grip: 1 - ramp(P.steepest - 4, P.steepest + 2, t),
+      };
+    }
+
+    // ---- move the frame with the body, turn it with the rock, and bring the holds into it
+    follow(dt) {
+      const A = this.A, G = this.G, T = this.rig.torso, F = this.F, S = this.s, L = this.limbs;
+      if (this.wall.key !== (Math.round(this.P.course) || 'slope ' + this.P.slope)) {
+        const was = this.wall; this.wall = makeWall(this.P);
+        if (was.scene || this.wall.scene) return this.reset(this.wall.start);
+        this.tiltWorld((parseFloat(this.wall.key.slice(6)) - parseFloat(was.key.slice(6))) * RAD);       // the slope was dragged: tip everything over with it
+      }
+      // the frame is carried by a point at hip distance from the rock (the mod's capsule), so it glides past ledges and
+      // corners instead of catching in them; the frame's origin is straight in from it
+      if (this.top) {
+        const k = decay(7, dt), n = norm(add(mul(F.n, 1 - k), mul(this.top.fwd, -k))), u = norm(sub(add(mul(F.u, 1 - k), mul(UP, k)), mul(n, dot(add(mul(F.u, 1 - k), mul(UP, k)), n))));
+        this.F = { o: sub(this.top.pelvis || this.top.from, mul(n, this.ride)), n, u, side: cross(u, n) };
+        const on = (h) => { const p = this.toLocal(h.w); h[0] = p[0]; h[1] = p[1]; h[2] = p[2]; };
+        for (const m of L) { on(m.hold); if (m.swing) on(m.swing.goal); }
+        this.Q = [0, 0]; return;
+      }
+      const R = this.ride; let mid = this.toWorld([this.Q[0], this.Q[1], R]);
+      this.moved = add([...this.moved, 0], [this.Q[0], this.Q[1], 0]).slice(0, 2); this.Q = [0, 0];
+      const c = this.wall.at(mid), back = mul(c.n, (R - c.d) * decay(12, dt)), out = dot(back, F.n);
+      mid = add(mid, back); S.pz.x -= out; S.cz.x -= out;
+      // which way is out, averaged over the length and width of the body. A floor or a roof hardly counts as long as
+      // there is wall: on a ledge the climber stands up and faces the rock instead of lying down on it
+      let n = [0, 0, 0];
+      for (const y of [-0.5 * G, -0.1 * G, 0.6 * T, T + 0.25 * A]) for (const x of [-0.35 * G, 0.35 * G]) { const q = this.wall.at(this.toWorld([x, y, 0.5 * G])).n; n = add(n, mul(q, 1 - 0.88 * ramp(0.72, 0.9, q[1]) - 0.6 * ramp(0.75, 0.95, -q[1]))); }
+      n = norm(add(mul(F.n, 1 - decay(5, dt)), mul(norm(n), decay(5, dt))));
+      let u = norm(sub(F.u, mul(n, dot(F.u, n))));
+      const level = sub(UP, mul(n, n[1])), k = decay(6, dt) * dot(level, level);        // keep the head up, unless the ground is level
+      u = norm(add(mul(u, 1 - k), mul(norm(level), k))); u = norm(sub(u, mul(n, dot(u, n))));
+      this.F = { o: sub(mid, mul(n, R)), n, u, side: cross(u, n) };
+      const onto = (h) => { const p = this.toLocal(h.w); h[0] = p[0]; h[1] = p[1]; h[2] = p[2]; };
+      for (const m of L) { onto(m.hold); if (m.swing) onto(m.swing.goal); m.eff = this.toLocal(m.effW); }
+      this.Qh = this.drawn();
+    }
+    tiltWorld(a) {
+      const c = Math.cos(a), k = Math.sin(a), r = (v) => [v[0], v[1] * c + v[2] * k, v[2] * c - v[1] * k], F = this.F;
+      this.F = { o: r(F.o), n: r(F.n), u: r(F.u), side: r(F.side) };
+      const h = (q) => { q.w = this.wall.onto(r(q.w)); q.n = r(q.n); q.off = r(q.off); q.tip = r(q.tip); };
+      for (const m of this.limbs) { h(m.hold); m.effW = r(m.effW); if (m.swing) { h(m.swing.from); h(m.swing.goal); m.swing.to = r(m.swing.to); } }
+    }
+    // where the limbs draw the body to
+    drawn() { const q = [0, 0]; for (const m of this.limbs) { const h = this.home(m.id); q[0] += (m.eff[0] - h[0]) / 4; q[1] += (m.eff[1] - h[1]) / 4; } return q; }
+
+    // ---- where things belong, relative to the body
+    home(l) {
+      const r = this.rig, P = this.B, s = sideOf(l);
+      return isHand(l) ? [s * r.shoulder * 1.15, r.torso + P.handHeight * this.A] : [s * r.hip * P.footWidth, -P.footDrop * this.G];
+    }
+    // hanging still isn't symmetric: one hand and the other foot sit a little higher
+    restOffset(l) { return (l === HL || l === FR ? 0.1 : -0.1) * this.A; }
+    // the way along the rock from the body to p = [right, up]
+    path(p) { return this.wall.walk(this.foot(), this.dirW([p[0], p[1], 0]), Math.hypot(p[0], p[1])); }
+    foot() { return this.wall.onto(this.toWorld([0, 0, this.ride])); }                 // the rock nearest to the body
+    // A hold for limb l at a place on the rock. It keeps how the hand or foot sits there, so a planted limb's wrist or
+    // ankle is as still as its hold, whatever the body's frame does.
+    holdAt(l, { p, n }) {
+      const r = this.rig, F = this.F, s = sideOf(l), h = this.toLocal(p);
+      const along = norm(sub(sub(F.u, mul(F.n, 0.5)), mul(n, dot(sub(F.u, mul(F.n, 0.5)), n))));               // fingers point up the wall, or forward on top of a ledge
+      h.w = p; h.n = n;
+      if (isHand(l)) { h.off = add(mul(along, -0.5 * r.hand), mul(n, 0.06 * this.A + 1)); h.tip = add(mul(along, 0.62 * r.hand), mul(n, -0.03 * this.A)); }
+      else {
+        // the heel stays level behind the toes whatever the slope (half as much under an overhang; flatter on level rock)
+        const back = norm([n[0] + 0.5 * F.n[0], 0, n[2] + 0.5 * F.n[2]]), a = Math.min(0, Math.asin(clamp(n[1], -1, 1))) / 2, c = Math.cos(a), k = Math.sin(a), flat = ramp(0.75, 1, n[1]);
+        const up = mix(0.3, 0.5, flat), out = mix(0.85, 0.65, flat), x = cross(UP, back);
+        h.off = mul(add(add(mul(UP, up * c + out * k), mul(back, out * c - up * k)), mul(x, -s * 0.12)), r.foot); h.tip = mul(h.off, -1);
+      }
+      return h;
+    }
+    speedNow() { return this.P.speed * this.G * this.pace; }
+    strideNow() { return this.P.stride * this.A; }
+    stepTime() { return this.strideNow() / (2 * this.speedNow()); }     // a hand and a foot per step, two steps a cycle
+
+    // ---- choosing the next hold for limb l, climbing in direction dir (or settling: dir null)
+    pickHold(l, dir, landIn) {
+      const P = this.P, r = this.rig, h = this.home(l), s = sideOf(l);
+      // where the body will be when the limb lands, then ahead by half of what the body travels while it's planted
+      const v = dir ? this.speedNow() * this.throttle : 0, ahead = dir ? this.strideNow() * (1 - this.B.airTime / 2) * 0.5 : 0;
+      const body = dir ? [dir[0] * v * landIn, dir[1] * v * landIn] : [0, 0];
+      let p = [body[0] + h[0], body[1] + h[1]];
+      if (dir) p = [p[0] + dir[0] * ahead, p[1] + dir[1] * ahead];
+      else p[1] += this.restOffset(l);
+      // the other hand / foot: never crossed, never on top of each other
+      const other = this.limbs[l ^ 1], o = other.swing ? other.swing.goal : other.hold;
+      const gap = isHand(l) ? r.shoulder * 0.8 : r.hip * 1.1;
+      // (arms are measured to the wrist, half a hand below the hold)
+      const root = isHand(l) ? [body[0] + s * r.shoulder, body[1] + r.torso + 0.5 * r.hand] : [body[0] + s * r.hip, body[1]];
+      const full = isHand(l) ? this.A : this.G, out = isHand(l) ? this.B.chestOut * this.A * 0.8 : this.B.hipsOut * this.G * 0.8;
+      const rMax = Math.sqrt(Math.max(1, (0.93 * full) ** 2 - out * out));
+      const legal = (q) => {
+        q = q.slice();
+        for (let i = 0; i < 2; i++) {
+          if (s * (q[0] - o[0]) < gap) q[0] = o[0] + s * gap;
+          let d = [q[0] - root[0], q[1] - root[1]], D = Math.hypot(d[0], d[1]);
+          if (D > rMax) q = [root[0] + (d[0] * rMax) / D, root[1] + (d[1] * rMax) / D];
+          if (isHand(l)) q[1] = Math.max(q[1], body[1] + r.torso - 0.15 * this.A);
+          else q[1] = Math.min(q[1], root[1] - 0.3 * this.G);
+        }
+        return q;
+      };
+      p = legal(p);
+      // Along the rock to that place: first across the way it's going, then along it, so a shorter reach is shorter in
+      // the direction of travel and nothing else. In the way of a roof, the place just past it, if that's in reach;
+      // too far, the furthest that can be reached.
+      const g = dir && Math.abs(dir[0]) > Math.abs(dir[1]) ? 0 : 1, sgn = dir ? Math.sign(dir[g]) : Math.sign(p[g]) || 1, axis = (i, v) => this.dirW(i ? [0, v, 0] : [v, 0, 0]);
+      const start = this.foot(), q0 = this.toLocal(start), e = [p[0] - q0[0], p[1] - q0[1]];
+      const row = this.wall.walk(start, axis(1 - g, Math.sign(e[1 - g]) || 1), Math.abs(e[1 - g])).pop(), i0 = Math.round((e[g] * sgn) / 4), more = Math.round(this.A / 4);
+      const ahead2 = this.wall.walk(row.p, axis(g, sgn), Math.max(0, i0 + more) * 4); let behind = null;
+      const place = (i) => { if (i >= 0) return ahead2[Math.min(i, ahead2.length - 1)]; behind = behind || this.wall.walk(row.p, axis(g, -sgn), (Math.max(0, -i0) + more) * 4); return behind[Math.min(-i, behind.length - 1)]; };
+      const limit = Math.cos((P.steepest + 12) * RAD);
+      const J = this.pose, at = J && (isHand(l) ? J.chest : J.pelvis);                                 // from where the shoulder or hip really is
+      const joint = this.toWorld([body[0] + s * (isHand(l) ? r.shoulder : r.hip), body[1] + (at ? at[1] : isHand(l) ? r.torso : 0), at ? at[2] : out / 0.8]);
+      const reach = (h) => len(sub(add(h.w, h.off), joint));
+      const ok = (h) => h.n[1] > limit && reach(h) < 0.95 * full && reach(h) > (isHand(l) ? mix(0.3, 0.1, ramp(0.2, 0.5, this.pull / this.A)) : 0.3) * full && s * (h[0] - o[0]) > 0;
+      const clash = (w) => this.limbs.some((m) => m.id !== l && len(sub((m.swing ? m.swing.goal : m.hold).w, w)) < 6);
+      let hold = this.holdAt(l, place(i0));
+      if (!ok(hold)) {
+        const look = (step) => { for (let k = 1; k <= more; k++) { const h = this.holdAt(l, place(i0 + step * k)); if (ok(h)) return h; } return null; };
+        const roof = hold.n[1] <= limit, found = look(roof ? 1 : -1) || look(roof ? -1 : 1);
+        if (found) hold = found;
+        else {                                                                         // nothing in reach: the least far
+          let least = reach(hold);
+          for (let k = 1; k <= more; k++) { const h = this.holdAt(l, place(i0 - k)), d = reach(h); if (d < least) { least = d; hold = h; } }
+        }
+      }
+      // just below a lip, a hand goes over it and holds on top
+      if (isHand(l) && dir && g && sgn > 0 && hold.n[1] < 0.85) {
+        let i = 0, best = 1e9; for (let k = -more; k <= more; k++) { const d = len(sub(place(i0 + k).p, hold.w)); if (d < best) { best = d; i = k; } }
+        for (let k = 1; k * 4 <= 0.45 * this.A; k++) if (place(i0 + i + k).n[1] > 0.9) { const h = this.holdAt(l, place(i0 + i + k + 1)); if (ok(h)) hold = h; break; }
+      }
+      // ground once gained isn't given up: if the limb is already further along than that, it stays
+      const cur = this.limbs[l].hold;
+      const along = (w) => { let best = 1e9, at = 0; for (let k = -more; k <= more; k++) { const d = len(sub(place(i0 + k).p, w)); if (d < best) { best = d; at = k; } } return at; };
+      const had = dir ? along(cur.w) : 0; let got = dir ? along(hold.w) : 0;
+      if (dir && ok(cur) && got <= had) { hold = cur; got = had; }
+      if (P.holds >= 0.5 && hold !== cur) {
+        let best = null, bestCost = 1e9;
+        for (const w of this.wall.gripsNear(hold.w, P.spacing * 2)) {
+          const g = this.holdAt(l, { p: w, n: this.wall.at(w).n }), q = legal(g);
+          if (Math.hypot(q[0] - g[0], q[1] - g[1]) > 0.5 || !ok(g) || clash(w)) continue;                        // out of reach, or crossing over
+          const gain = dir ? (g[0] - hold[0]) * dir[0] + (g[1] - hold[1]) * dir[1] : 0;
+          const cost = len(sub(w, hold.w)) - 0.5 * gain;                                // rather a bit too far than short
+          if (cost < bestCost) { bestCost = cost; best = g; }
+        }
+        if (best) hold = best; else if (ok(cur)) hold = cur;
+      }
+      // how much further this gets the limb, and how far short it falls of where it would like to be
+      const side = dir ? Math.abs((hold[0] - cur[0]) * -dir[1] + (hold[1] - cur[1]) * dir[0]) : 0;
+      if (dir) this.ahead[l] = dot(place(i0).n, this.F.n) < 0.85;                      // an edge where it's heading
+      this.gain[l] = hold === cur ? 0 : Math.max((got - had) * 4, side); this.short[l] = Math.max(0, -got * 4);
+      return hold;
+    }
+
+    need(l, dir) {
+      const q = this.pickHold(l, dir, this.stepTime()), h = this.limbs[l].hold, e = [q[0] - h[0], q[1] - h[1]];
+      const along = dir ? e[0] * dir[0] + e[1] * dir[1] : 0, across = dir ? Math.abs(e[0] * -dir[1] + e[1] * dir[0]) : Math.hypot(e[0], e[1]);
+      return along + 0.6 * across;
+    }
+
+    // Next hand and foot: whichever is furthest behind where it's wanted. Current holds carry over whatever the
+    // direction does, so going from up to sideways is just a different next hold.
+    nextPair(dir) {
+      const S = this.strideNow(), score = (l) => this.need(l, dir) - (this.last[isHand(l) ? 0 : 1] === l ? 0.45 * S : 0) + 0.12 * S * sideOf(l) * dir[0];
+      const hand = score(HL) >= score(HR) ? HL : HR;
+      // Up and down, the opposite foot goes with the hand; sideways, the foot on the same side.
+      const pairUp = (f) => 0.3 * S * (sideOf(f) === sideOf(hand) ? Math.abs(dir[0]) - Math.abs(dir[1]) : Math.abs(dir[1]) - Math.abs(dir[0]));
+      const foot = score(FL) + pairUp(FL) >= score(FR) + pairUp(FR) ? FL : FR;
+      this.last = [hand, foot];
+      return { hand, foot, handGone: false, footGone: false };
+    }
+
+    startSwing(l, dir, dur) {
+      const m = this.limbs[l], goal = this.pickHold(l, dir, dur);
+      if (goal === m.hold) return;                                                     // nowhere better to go
+      m.swing = { from: m.hold, to: goal.w, goal, t: 0, dur, dir: dir ? dir.slice() : null };
+    }
+
+    // ---- one step of time. input: [right, up], each -1..1
+    update(dt, input) {
+      const n = Math.max(1, Math.ceil(dt / (1 / 120) - 1e-6));
+      for (let i = 0; i < n; i++) this.step(dt / n, input);
+    }
+
+    step(dt, input) {
+      const P = this.P, mag = Math.min(1, Math.hypot(input[0], input[1])), going = mag > 0.15;
+      const dir = going ? [input[0] / Math.hypot(...input), input[1] / Math.hypot(...input)] : null;
+      this.time += dt;
+      this.follow(dt);
+      if (this.top) return this.stepTop(dt);
+      const B = (this.B = this.posture());
+      // past the steepest climbable slope: no further up or sideways, only back down
+      const hold = dir && dir[1] > -0.3 ? B.grip : 1;
+      if (hold < 0.03) return this.step2(dt, null, 0);
+      this.pace = B.speed * Math.max(0.12, hold);
+      this.step2(dt, dir, mag);
+    }
+
+    step2(dt, dir, mag) {
+      const P = this.P, B = this.B, going = !!dir;
+      // the body can't outrun its holds: near the end of a limb's reach it waits for the limb to step
+      this.throttle = mag * (1 - ramp(0.02, 0.12, this.strain));
+
+      // ---- steps
+      const T = this.stepTime() / Math.max(mag, 0.4);
+      const uneven = this.ahead[HL] || this.ahead[HR] || this.limbs.some((m) => dot(m.hold.n, this.F.n) < 0.85); this.edge = this.pull > 0.08 * this.A || uneven;
+      if (going) {
+        this.idle = 0;
+        if (!this.pair) { this.pair = this.nextPair(dir); this.clock = 0; }
+        this.clock += dt / T;
+        const q = this.pair, air = B.airTime * T;
+        const free = (l) => !this.limbs[l].swing && !this.limbs[l ^ 1].swing;          // never both hands, or both feet, off
+        // a step that gains next to nothing isn't worth taking: the body pulls up first (below), then the limb goes once
+        this.rest = this.limbs.some((m) => m.swing) ? 0 : this.rest + dt;
+        const worth = (l) => { if (this.rest > 0.5 || P.holds >= 0.5) return true; this.pickHold(l, dir, air); return this.gain[l] > P.minStep * this.A * ramp(0.2, 0.7, Math.abs(dir[1])); };
+        if (!q.footGone && free(q.foot) && worth(q.foot)) { this.startSwing(q.foot, dir, air); q.footGone = true; }
+        if (!q.handGone && this.clock >= B.handDelay && free(q.hand) && worth(q.hand)) { this.startSwing(q.hand, dir, air); q.handGone = true; }
+        if (this.clock >= 1 && !this.limbs[q.hand].swing && !this.limbs[q.foot].swing) {
+          this.clock = Math.min(this.clock - 1, 0.2);
+          this.pair = this.nextPair(dir);
+        }
+      } else {
+        this.pair = null; if (!this.edge) this.rest = 0;
+        this.idle += dt;
+        // still: one limb at a time, only if it's badly placed, gets a better hold
+        // (halfway over an edge there's no tidy resting pose: just hold on, so that letting go never undoes the way up)
+        if (this.idle > 0.12 && !this.edge && !this.limbs.some((m) => m.swing)) {
+          let worst = -1, most = 0.34 * this.A;
+          for (let l = 0; l < 4; l++) { const e = this.need(l, null); if (e > most) { most = e; worst = l; } }
+          if (worst >= 0) this.startSwing(worst, null, 0.34);
+        }
+      }
+
+      this.moveLimbs(dt, dir);
+
+      // ---- how much weight each limb carries: it comes off just before the limb lifts and back after it lands
+      for (const m of this.limbs) {
+        const q = this.pair, soon = q && ((m.id === q.hand && !q.handGone) || (m.id === q.foot && !q.footGone));
+        m.load += ((m.swing || soon ? 0 : 1) - m.load) * decay(m.swing || soon ? 14 : 9, dt);
+      }
+
+      // ---- the body's place: pulled along by its holds. A hand draws it as it reaches; a foot only once it has
+      // landed and can push.
+      const tau = [0.1 * T, 0.3 * T];
+      for (const m of this.limbs) {
+        const k = decay(1 / Math.max(0.02, tau[isHand(m.id) ? 0 : 1]), dt);
+        m.eff = [mix(m.eff[0], m.pos[0], k), mix(m.eff[1], m.pos[1], k), mix(m.eff[2], m.pos[2], k)];
+        m.effW = this.toWorld(m.eff);
+      }
+      const Qh = this.drawn();
+      const v = this.speedNow() * this.throttle, late = (tau[0] + tau[1]) / 2;
+      // Stuck under a ledge or at a corner: the body pulls itself on past where the holds would have it, the feet
+      // follow, and the next hold comes within reach
+      const full = this.speedNow() * mag, going2 = dir ? this.vel[0] * dir[0] + this.vel[1] * dir[1] : 0;
+      const far = P.holds >= 0.5 ? 0 : Math.max(this.short[HL], this.short[HR]);
+      const rate = !dir ? 0 : (uneven && far > 0.3 * this.A && far - this.pull > 0.15 * this.A) || this.rest > 0.06 ? 1.3 : going2 < 0.35 * full ? 0.6 : far < 0.3 * this.A || going2 > 0.6 * full ? -0.8 : 0;
+      // (no faster than the legs can follow: as one runs out of length, the pull waits for it to step)
+      let taut = 0; for (const m of this.limbs) { const h = m.swing ? m.swing.goal : m.hold; taut = Math.max(taut, len(sub(add(h, this.dirL(h.off)), this.pose.limbs[m.id].root)) / (isHand(m.id) ? this.A * 1.06 : this.G)); }
+      this.still = dir ? (going2 < 0.2 * full ? this.still + dt : 0) : this.edge ? this.still : 0;                  // and never stuck for good
+      const give = Math.max(ramp(0.5, 1, this.still), (1 - ramp(0.76, 0.91, taut)) * (dir ? mix(0.06, 1, ramp(0.2, 0.7, Math.abs(dir[1]))) : 1));   // sideways, round a corner, it's hardly needed
+      this.pull = clamp(this.pull + dt * this.A * (rate > 0 ? rate * give : rate), 0, 0.9 * this.A);
+      this.lead = [0, 1].map((i) => mix(this.lead[i], (dir || this.leadDir)[i] * this.pull, decay(10, dt)));
+      if (dir) this.leadDir = dir;
+      const before = this.Q.slice();
+      for (let i = 0; i < 2; i++) {
+        const want = dir ? dir[i] * v : 0, push = this.Qh ? (Qh[i] - this.Qh[i]) / dt : 0;
+        this.Q[i] += dt * (mix(want, push, dir ? P.surge : 1) + (Qh[i] + this.lead[i] + want * late - this.Q[i]) * 3.5);
+      }
+      if (dir && dir[1] > 0.3) this.startTop();
+      this.pose = this.solvePose(dt);
+      const hw = this.toWorld(this.pose.pelvis); if (this.hipW) this.hipV = [0, 1, 2].map((i) => mix(this.hipV ? this.hipV[i] : 0, (hw[i] - this.hipW[i]) / dt, decay(25, dt))); this.hipW = hw;
+      for (let i = 0; i < 2; i++) this.vel[i] = mix(this.vel[i], (this.Q[i] - before[i]) / dt, decay(6, dt));
+    }
+
+    // ---- limbs: planted ones stay exactly where they are
+    moveLimbs(dt, dir) {
+      const P = this.P;
+      for (const m of this.limbs) {
+        const w = m.swing;
+        if (!w) { m.pos = m.hold; m.off = this.dirL(m.hold.off); m.tip = this.dirL(m.hold.tip); continue; }
+        // at full stretch the last of the reach slows down, so that the body gets there with it
+        const left = w.fixed ? 0 : len(sub(this.toLocal(add(w.goal.w, w.goal.off)), this.pose.limbs[m.id].root)) / (isHand(m.id) ? this.A * 1.08 : this.G);
+        w.t += (dt / w.dur) * (1 - 0.75 * ramp(0.5, 0.65, w.t) * ramp(0.92, 1, left));
+        // early in a reach it can still change its mind about where to go
+        if (w.t < 0.5 && !w.fixed && (dir || !this.edge)) {
+          const turned = !!dir !== !!w.dir || (dir && w.dir && dir[0] * w.dir[0] + dir[1] * w.dir[1] < 0.9);
+          if (P.holds < 0.5 ? true : turned) { w.goal = this.pickHold(m.id, dir, w.dur * (1 - w.t)); w.dir = dir ? dir.slice() : null; }
+        }
+        const lerp = (a, b, t) => add(mul(a, 1 - t), mul(b, t));
+        w.to = lerp(w.to, w.goal.w, decay(14, dt));
+        const e = ease(w.t), to = lerp(w.to, w.goal.w, e);
+        let p = lerp(w.from.w, to, e);
+        // a ledge or a corner in between: swing out around it, in one arc
+        let over = 0;
+        for (const q of [0.2, 0.35, 0.5, 0.65, 0.8]) over = Math.max(over, (2 - this.wall.dist(lerp(w.from.w, to, q))) / Math.sin(Math.PI * q) - P.bumps * 0.5);
+        w.over = w.over === undefined ? clamp(over, 0, this.A) : mix(w.over, clamp(over, 0, this.A), decay(12, dt));
+        p = add(p, mul(this.F.n, w.over * Math.sin(Math.PI * e)));
+        const far = Math.min(1, len(sub(to, w.from.w)) / this.strideNow()), here = this.toLocal(p);
+        const off = Math.sin(Math.PI * Math.pow(clamp(w.t, 0, 1), 0.8)) * P.lift * (isHand(m.id) ? this.A : this.G * 0.75) * (0.35 + 0.65 * far);
+        // passing the shoulder, a hand stays close to the rock: lifted there, the arm would fold flat
+        const sh = this.pose.limbs[m.id].root, near = isHand(m.id) ? mix(0.3, 1, ramp(0.2, 0.7, Math.hypot(here[0] - sh[0], here[1] - sh[1]) / this.A)) : 1;
+        for (let i = 0; i < 3; i++) { const c = this.wall.at(p); if (c.d < off * near) p = add(p, mul(c.n, off * near - c.d)); }   // at least that far off the rock
+        m.pos = this.toLocal(p);
+        m.off = this.dirL(lerp(w.from.off, w.goal.off, e)); m.tip = this.dirL(lerp(w.from.tip, w.goal.tip, e));
+        if (w.t >= 1) { m.hold = w.goal; m.pos = m.hold; m.off = this.dirL(m.hold.off); m.tip = this.dirL(m.hold.tip); m.swing = null; }
+      }
+    }
+
+    // an elbow or knee swings round its limb at a limited rate, so it never flips from one side to the other at an edge
+    settle(m, root, end, la, lb, b, dt) {
+      const axis = norm(sub(end, root)), flat = (v) => norm(sub(v, mul(axis, dot(v, axis)))), q = flat(sub(b.mid, root)), was = m.bend ? flat(this.dirL(m.bend)) : q;
+      const most = 13 * dt, a = Math.acos(clamp(dot(was, q), -1, 1));
+      let to = q;
+      if (a > most && len(was) > 0.5) { let side = sub(q, mul(was, dot(q, was))); side = len(side) > 0.02 ? norm(side) : cross(axis, was); to = norm(add(mul(was, Math.cos(most)), mul(side, Math.sin(most)))); b = twoBone(root, end, la, lb, to); }
+      m.bend = this.dirW(to);
+      return b;
+    }
+
+    // ---- over the top: both hands lie on level rock and there's room to stand behind them. From here it's one move: the
+    // hands stay where they are while the body presses up, one foot steps onto the edge, then the other, and only then
+    // do the hands let go. (The mod's mantle, with its own test for a place to stand.)
+    startTop() {
+      const G = this.G, r = this.rig, L = this.limbs, W = this.wall;
+      if (L[HL].swing || L[HR].swing || Math.max(L[HL].hold.n[1], L[HR].hold.n[1]) < 0.3) return;
+      const N = this.F.n, U = this.F.u, fwd = norm([U[0] * N[1] - N[0], 0, U[2] * N[1] - N[2]]), side = cross(UP, mul(fwd, -1));
+      let edge = mul(add(L[HL].hold.w, L[HR].hold.w), 0.5), stand;
+      const ground = (f, x) => { const p = W.onto(add(add(edge, mul(fwd, f)), add(mul(side, x), [0, 3, 0]))); return { p, n: W.at(p).n }; };
+      // the hands may still be on the bend of a rounded edge: the ground to stand on begins a little further on
+      const fits = () => {
+        stand = ground(0.22 * G, 0);
+        for (const [f, x] of [[0.22, 0], [0.05, 0], [0.5, 0], [0.22, 0.3], [0.22, -0.3]]) { const q = ground(f * G, x * G); if (q.n[1] < 0.63 || Math.abs(q.p[1] - stand.p[1]) > 25) return false; }
+        return true;
+      };
+      let found = fits();
+      for (let i = 0; i < 4 && !found; i++) { edge = add(ground(0.1 * G, 0).p, [0, 2, 0]); found = fits(); }
+      if (!found) return;
+      const body = this.toWorld(this.pose.pelvis);
+      for (const l of [HL, HR]) if (stand.p[1] - L[l].hold.w[1] > 0.7 * this.A) return;   // one hand may still hold the edge itself, but not the wall below
+      if (stand.p[1] - body[1] > 0.55 * G || len(sub(stand.p, body)) > G) return;   // close enough to step up to
+      for (const f of [0.22, 0.55]) for (const h of [0.5, 1, 1.5]) if (W.dist(add(ground(f * G, 0).p, [0, h * G, 0])) < 0.35 * G) return;   // headroom, and room to walk off: a narrow ledge is climbed past
+      const first = L[FL].hold.w[1] > L[FR].hold.w[1] ? FL : FR, hips = this.toWorld(this.pose.pelvis), back = sub(this.toWorld(this.pose.chest), hips);
+      const spot = (l, f) => ground(f * G, sideOf(l) * Math.max(r.hip * 1.15, r.shoulder * (f < 0.2 ? 0.9 : 0.7)));
+      this.top = { t: 0, T: 1.35, fwd, stand: stand.p, first, spots: { [first]: spot(first, 0.1), [first ^ 1]: spot(first ^ 1, 0.32) }, gone: {}, from: hips, pelvis: hips, chest: add(hips, back),
+        hips: [0, 1, 2].map((i) => new Spring(hips[i])), lean: new Spring(Math.atan2(dot(back, fwd), back[1])), off: 0 };
+      if (this.hipV) this.top.hips.forEach((q, i) => (q.v = this.hipV[i]));
+      this.pair = null; this.lead = [0, 0]; this.pull = 0; this.fix = [0, 0, 0];
+    }
+    stepTop(dt) {
+      const G = this.G, K = this.top, t = (K.t += dt / K.T), L = this.limbs, level = K.stand[1];
+      // the body's way: up beside the edge, over it in a crouch, then up to standing
+      const key = (ks) => { let i = 0; while (i + 2 < ks.length && t > ks[i + 1][0]) i++; const [a, b] = [ks[i], ks[i + 1]], k = clamp((t - a[0]) / (b[0] - a[0]), 0, 1); return mix(a[1], b[1], k); };
+      const along = key([[0, 0], [0.34, 0.45], [0.68, 0.95], [0.9, 1]]), high = key([[0, K.from[1]], [0.32, level + 0.46 * G], [0.66, level + 0.68 * G], [1, level + 0.93 * G]]);
+      const feet = this.done || t > 0.75 ? mul(add(L[FL].hold.w, L[FR].hold.w), 0.5) : K.stand, want = [mix(K.from[0], feet[0], along), high, mix(K.from[2], feet[2], along)];
+      // no further than the legs that still stand can follow
+      for (let it = 0; it < 4; it++) for (const l of [FL, FR]) {
+        if (L[l].swing) continue;
+        const d = sub(want, add(L[l].hold.w, L[l].hold.off)), D = len(d), most = 0.85 * G;
+        if (D > most) for (let i = 0; i < 3; i++) want[i] += d[i] * (most / D - 1);
+      }
+      const hips = [0, 1, 2].map((i) => K.hips[i].to(want[i], 13, dt, 0.95)), lean = K.lean.to(key([[0, K.lean.x], [0.34, 0.75], [0.68, 0.6], [1, 0.04]]), 11, dt, 1);
+      K.pelvis = hips; K.chest = add(hips, add(mul(UP, this.rig.torso * Math.cos(lean)), mul(K.fwd, this.rig.torso * Math.sin(lean))));
+      const step = (l, at, dur) => {
+        const m = L[l];
+        if (K.gone[l] || t < at || m.swing) return;
+        K.gone[l] = true;
+        const goal = this.holdAt(l, K.spots[l]); m.swing = { from: m.hold, to: goal.w, goal, t: 0, dur: dur * K.T, dir: null, fixed: true };
+      };
+      const last = K.first ^ 1, b = this.pose.limbs[last], taut = len(sub(b.end, b.root)) > 0.9 * G && L[K.first].swing && L[K.first].swing.t > 0.45;
+      step(K.first, 0.02, 0.28); if (!L[K.first].swing || taut) step(last, taut ? 0 : 0.32, 0.34);
+      const arm = Math.max(...[HL, HR].map((l) => len(sub(this.pose.limbs[l].end, this.pose.limbs[l].root)))) / this.A;
+      if (!K.let && (t > 0.64 || (t > 0.35 && arm > 0.95))) K.let = t;                 // the hands come off, as soon as the arms are straight
+      K.off = K.let ? ramp(K.let, K.let + 0.34, t) : 0;
+      this.moveLimbs(dt, null);
+      for (const m of L) m.load = m.swing ? 0 : 1;
+      this.pose = this.solvePose(dt);
+      if (t > 1.15) this.done = 1;
+    }
+
+    // ---- the body, from the holds
+    solvePose(dt) {
+      const P = this.P, r = this.rig, A = this.A, G = this.G, L = this.limbs, S = this.s, w = P.follow, B = this.B;
+      const [hl, hr, fl, fr] = L.map((m) => m.pos), Q = this.Q;
+      const carried = (a, b) => (a.pos[0] * (a.load + 0.06) + b.pos[0] * (b.load + 0.06)) / (a.load + b.load + 0.12);
+
+      // hips over the foot that carries, chest a little toward the hand that holds
+      const px = S.px.to(clamp(P.weight * (carried(L[FL], L[FR]) - Q[0]), -0.28 * G, 0.28 * G), w, dt);
+      const cx = S.cx.to(clamp(P.weight * 0.35 * (carried(L[HL], L[HR]) - Q[0]), -0.2 * A, 0.2 * A), w * 1.1, dt);
+      // torso in line from the feet to the hands
+      const hm = [(hl[0] + hr[0]) / 2, (hl[1] + hr[1]) / 2], fm = [(fl[0] + fr[0]) / 2, (fl[1] + fr[1]) / 2];
+      const lean = S.lean.to(clamp(P.lean * Math.atan2(hm[0] - fm[0], Math.max(0.5 * A, hm[1] - fm[1])), -0.5, 0.5), w * 0.8, dt);
+      // reach: the shoulder goes up and in with the higher / reaching hand, the hips answer the feet
+      const bell = (m) => (m.swing ? Math.sin(Math.PI * clamp(m.swing.t, 0, 1)) : 0);
+      const chestRoll = S.chestRoll.to(clamp(P.twist * Math.atan((hr[1] - hl[1]) / (1.6 * A)), -0.55, 0.55), w * 1.2, dt);
+      const chestYaw = S.chestYaw.to(clamp(P.twist * (0.45 * (hr[1] - hl[1]) / A + 0.35 * (bell(L[HR]) - bell(L[HL]))), -0.7, 0.7), w, dt);
+      const hipRoll = S.hipRoll.to(clamp(P.hipTurn * 0.7 * Math.atan((fr[1] - fl[1]) / (1.3 * G)), -0.4, 0.4), w, dt);
+      const hipYaw = S.hipYaw.to(clamp(P.hipTurn * (-0.5 * (fr[1] - fl[1]) / G) - 0.3 * chestYaw, -0.6, 0.6), w * 0.9, dt);
+
+      // distance from the rock, over the width of the body, and further out when the feet are high. (A spring chasing
+      // "here, plus what is missing": the same on a flat wall, in a corner and over an edge.)
+      const room = (x, y, z, d) => (this.clear([x, y, z]) + this.clear([x - d, y, z]) + this.clear([x + d, y, z]) + this.clear([x, y - d, z]) + this.clear([x, y + d, z])) / 5;
+      const tucked = 1 - ramp(0.25, 0.6, (Q[1] - fm[1]) / G);
+      const miss = (want, have) => clamp(want - have, -0.4 * G, 0.4 * G);
+      const pz = S.pz.to(S.pz.x + miss(G * (B.hipsOut + 0.14 * tucked + B.sag * (2 - L[FL].load - L[FR].load)), room(Q[0] + px, Q[1], S.pz.x, 0.25 * G)), w * 0.8, dt);
+      const cz = S.cz.to(S.cz.x + miss(A * B.chestOut, room(Q[0] + cx, Q[1] + r.torso, S.cz.x, 0.3 * A)), w * 0.8, dt);
+
+      let pelvis = [Q[0] + px, Q[1], pz];
+      const dzT = clamp(cz - pz, -0.85 * r.torso, 0.85 * r.torso), up = Math.sqrt(Math.max(1, r.torso * r.torso - dzT * dzT));
+      let chest = [pelvis[0] + (cx - px) * 0.5 + Math.sin(lean) * up, pelvis[1] + Math.cos(lean) * up, pz + dzT];
+
+      // shoulders and hips on their turned girdles (roll: right side up; yaw: right side toward the wall)
+      const girdle = (c, half, roll, yaw, s) => [c[0] + s * half * Math.cos(roll) * Math.cos(yaw), c[1] + s * half * Math.sin(roll), c[2] - s * half * Math.sin(yaw)];
+      const K = this.top, calm = K ? 1 - ramp(0, 0.4, K.t) : 1, rollC = (chestRoll - lean * 0.7) * calm, rollP = (hipRoll - lean * 0.35) * calm, yawC = chestYaw * calm, yawP = hipYaw * calm;
+      const ends = L.map((m) => add(m.pos, m.off));
+      if (K) {
+        pelvis = this.toLocal(K.pelvis); chest = this.toLocal(K.chest);
+        const up = this.dirL(UP);
+        for (const l of [HL, HR]) ends[l] = add(mul(ends[l], 1 - K.off), mul(add(chest, add([sideOf(l) * (r.shoulder + 0.2 * A), 0, 0], mul(up, -0.9 * A))), K.off));
+      }
+      const rootsAt = () => [girdle(chest, r.shoulder, rollC, yawC, -1), girdle(chest, r.shoulder, rollC, yawC, 1),
+        girdle(pelvis, r.hip, rollP, yawP, -1), girdle(pelvis, r.hip, rollP, yawP, 1)];
+      // the shoulder itself slides toward a high reach
+      const shrug = (root, end) => { const d = sub(end, root), D = len(d); return add(root, mul(norm(d), 0.13 * A * ramp(0.72, 1.1, D / A))); };
+
+      // ---- never out of reach of a hold: move the whole body instead of letting the limb come off.
+      // First the comfortable range, eased so the body is drawn over rather than yanked; then, only if a planted limb
+      // would still come off, the hard limit.
+      let worst = 0;
+      const p0 = pelvis, c0 = chest, shift = (v) => { pelvis = add(pelvis, v); chest = add(chest, v); };
+      const within = (hi, loHand, loFoot, plantedOnly) => {
+        for (let it = 0, moved = true; moved && it < (plantedOnly ? 60 : 14); it++) {
+          moved = false;
+          const R = rootsAt();
+          for (const m of L) {
+            const l = m.id, full = isHand(l) ? A : G, lo = isHand(l) ? loHand : loFoot;
+            const on = m.swing ? ramp(plantedOnly && !K ? 0.7 : 0.45, plantedOnly && !K ? 1 : 0.95, m.swing.t) : 1;
+            if (on <= 0 || (K && K.let && isHand(l))) continue;
+            const root = isHand(l) ? shrug(R[l], ends[l]) : R[l], d = sub(ends[l], root), D = len(d);
+            const over = D > hi * full ? D - hi * full : D < lo * full ? D - lo * full : 0;
+            if (!over) continue;
+            moved = true;
+            if (it === 0 && over > 0 && !m.swing) worst = Math.max(worst, over / full);
+            shift(mul(d, (over / D) * on * 0.7));
+          }
+        }
+      };
+      if (!K) within(0.93, 0.42, 0.3, false);
+      const need = sub(pelvis, p0), k = decay(12 + 45 * ramp(0.015, 0.05, worst), dt);    // firmer as a limb nears its full length
+      this.fix = [0, 1, 2].map((n) => mix(this.fix[n], need[n], k));
+      pelvis = add(p0, this.fix); chest = add(c0, this.fix);
+      const p1 = pelvis;
+      within(0.985, 0.2, 0.15, true);
+      if (K) { const d = this.dirW(sub(pelvis, p1)); K.hips.forEach((q, i) => (q.x += d[i])); }
+      this.strain = mix(this.strain || 0, worst, decay(20, dt));
+      const take = K ? 0 : decay(5, dt);                                   // the body's place takes the correction over
+      for (let n = 0; n < 2; n++) { this.Q[n] += this.fix[n] * take; this.fix[n] -= this.fix[n] * take; }
+
+      // ---- arms and legs
+      const R = rootsAt(), J = { limbs: [] };
+      for (const m of L) {
+        const l = m.id, s = sideOf(l), end = ends[l], root = isHand(l) ? shrug(R[l], end) : R[l];
+        if (isHand(l)) {
+          // elbows hang down (by gravity, so away from the rock under an overhang) and out to their own side, and turn away from the rock when it's in the way. Both the
+          // turn and the final direction are eased, so an elbow never flicks from one side of the arm to the other.
+          const axis = norm(sub(end, root)), flat = (v) => sub(v, mul(axis, dot(v, axis)));
+          const eo = (P.elbowOut * Math.PI) / 180, bent = (o) => norm(flat(norm([s * 1.06 * Math.sin(eo), -1.06 * Math.cos(eo), 0.45 + o + 0.6 * Math.max(0, -this.F.n[1])])));
+          const clear = (q) => { const c = twoBone(root, end, r.upper, r.fore, q).mid; return this.clear(c) > 0.09 * A; };
+          let o = 0;
+          while (o < 2.5 && !clear(bent(o))) o += 0.05;
+          m.out += (o - m.out) * decay(o > m.out ? 22 : 6, dt);
+          const want = bent(m.out), k = decay(16, dt);
+          let q = m.pole ? norm(flat(m.pole)) : want;
+          const c = clamp(dot(q, want), -1, 1);
+          if (c < -0.95) q = norm(add(q, [0, 0, 0.5]));                                // half a turn: go round the outside
+          m.pole = norm(flat([0, 1, 2].map((n) => mix(q[n], want[n], k))));
+          const b = this.settle(m, root, end, r.upper, r.fore, twoBone(root, end, r.upper, r.fore, m.pole), dt);
+          J.limbs[l] = { root, mid: b.mid, end: b.end, miss: len(sub(b.end, end)), tip: add(b.end, m.tip) };
+        } else {
+          // knees point into the wall and open outward until they clear it
+          const knee = (a) => twoBone(root, end, r.thigh, r.shin, [s * Math.sin(a), 0.55 * Math.cos(a), -0.8 * Math.cos(a)]);
+          const clear = (b) => this.clear(b.mid) > 0.09 * G;
+          let a = (P.kneeSplay * Math.PI) / 180;
+          const most = 1.75;
+          while (a < most && !clear(knee(a))) a += 0.03;
+          m.splay += (a - m.splay) * decay(a > m.splay ? 22 : 8, dt);
+          let use = m.splay;
+          while (use < most && this.clear(knee(use).mid) < 0.05 * G) use += 0.02;
+          const b = this.settle(m, root, end, r.thigh, r.shin, knee(use), dt);
+          J.limbs[l] = { root, mid: b.mid, end: b.end, miss: len(sub(b.end, end)), tip: add(b.end, m.tip) };
+        }
+        J.limbs[l].planted = !m.swing && !(K && K.let && isHand(l));
+      }
+      // the head looks toward the next hold
+      const reach = L.find((m) => m.swing && isHand(m.id)), look = reach ? [reach.swing.goal[0] - chest[0], reach.swing.goal[1] - chest[1]] : [this.vel[0] * 0.5, 0.35 * A + this.vel[1] * 0.4];
+      const lx = S.lookX.to(clamp(look[0] / A, -1, 1), w * 0.8, dt), ly = S.lookY.to(clamp(look[1] / A, -1, 1), w * 0.8, dt);
+      const upDir = norm(sub(chest, pelvis));
+      J.pelvis = pelvis; J.chest = chest; J.look = [lx, ly];
+      J.head = add(chest, add(mul(upDir, r.neck * 1.05), [lx * 0.14 * A, ly * 0.05 * A, 0.04 * A]));
+      J.hips = [R[2], R[3]]; J.shoulders = [J.limbs[0].root, J.limbs[1].root];
+      return J;
+    }
+
+  }
+
+  // ---------------------------------------------------------------- test: climbs every rig through every direction
+  function test(rigs, P, seconds = 60) {
+    const out = {};
+    for (const [name, rig] of Object.entries(rigs)) {
+      const c = new Climber(rig, { ...P });
+      let seed = 7, dir = [0, 1], next = 0;
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const res = { slip: 0, miss: 0, cross: 0, kneeIn: 0, elbowIn: 0, jump: 0, air2: 0, armShort: 9, up: 0 };
+      let prev = null;
+      const dt = 1 / 60, N = seconds * 60;
+      for (let i = 0; i < N; i++) {
+        const t = i * dt;
+        if (t >= next) { const a = Math.floor(rnd() * 9); dir = a === 8 ? [0, 0] : [Math.cos((a * Math.PI) / 4), Math.sin((a * Math.PI) / 4)]; next = t + 0.3 + rnd() * 2.2; }
+        c.update(dt, dir);
+        const J = c.pose, snap = J.limbs.map((b, l) => ({ end: c.toWorld(b.end), mid: c.toWorld(b.mid), planted: b.planted, hold: c.limbs[l].hold }));
+        if (prev) snap.forEach((b, l) => {
+          if (b.planted && prev[l].planted && b.hold === prev[l].hold) res.slip = Math.max(res.slip, len(sub(b.end, prev[l].end)));
+          res.jump = Math.max(res.jump, len(sub(b.mid, prev[l].mid)) / dt / c.A);
+        });
+        J.limbs.forEach((b) => { if (b.planted) res.miss = Math.max(res.miss, b.miss); });
+        if (c.limbs[1].pos[0] < c.limbs[0].pos[0] || c.limbs[3].pos[0] < c.limbs[2].pos[0]) res.cross++;
+        [0, 1].forEach((l) => { const m = J.limbs[l].mid; if (c.clear(m) < 0) res.elbowIn++; });
+        [0, 1].forEach((l) => (res.armShort = Math.min(res.armShort, len(sub(J.limbs[l].end, J.limbs[l].root)) / c.A)));
+        [2, 3].forEach((l) => { const m = J.limbs[l].mid; if (c.clear(m) < 0) res.kneeIn++; });
+        if (c.limbs[0].swing && c.limbs[1].swing) res.air2++;
+        prev = snap;
+      }
+      // real speed going straight up, against the speed asked for
+      const u = new Climber(rig, { ...P }); for (let i = 0; i < 120; i++) u.update(dt, [0, 1]);
+      const y0 = u.moved[1]; for (let i = 0; i < 300; i++) u.update(dt, [0, 1]);
+      res.up = (u.moved[1] - y0) / 5 / u.speedNow();
+      res.elbowIn /= 2 * N; res.kneeIn /= 2 * N;
+      out[name] = res;
+    }
+    return out;
+  }
+
+  globalThis.Climb = { Climber, SETTINGS, defaults, test, vec: { add, sub, mul, dot, len, norm, clamp, mix, ramp } };
+})();

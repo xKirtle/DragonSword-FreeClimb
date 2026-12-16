@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Climb: hold-based climbing prototype</title>
+<style>
+  :root { --ink:#e9ebe6; --dim:#9aa39d; --line:#3a433f; --panel:#1d2321; --field:#29312e; --left:#5fb2e6; --right:#f0a04b; --go:#cfe36a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#141817; color:var(--ink); font:14px/1.45 "Segoe UI",system-ui,sans-serif; overflow:hidden; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 300px; height:100%; }
+  .stage { position:relative; min-width:0; }
+  canvas#view { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; touch-action:none; }
+  canvas#view:active { cursor:grabbing; }
+  canvas#view:focus-visible { outline:2px solid var(--go); outline-offset:-2px; }
+  .bar { position:absolute; left:12px; top:12px; right:12px; display:flex; flex-wrap:wrap; gap:6px; pointer-events:none; }
+  .bar > * { pointer-events:auto; }
+  button,select { font:inherit; color:var(--ink); background:var(--field); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button:hover,select:hover { border-color:var(--dim); }
+  button:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid var(--go); outline-offset:1px; }
+  button[aria-pressed=true] { background:var(--go); color:#1a1f10; border-color:var(--go); }
+  .foot { position:absolute; left:12px; right:12px; bottom:12px; display:flex; gap:16px; align-items:flex-end; justify-content:space-between; pointer-events:none; }
+  .read { background:rgba(20,24,23,.82); border-radius:6px; padding:8px 10px; }
+  .read p { margin:0; color:var(--dim); } .read b { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+  #steps { display:block; width:270px; height:62px; }
+  aside { background:var(--panel); border-left:1px solid var(--line); overflow-y:auto; padding:14px 16px 24px; }
+  h1 { font-size:16px; margin:0 0 4px; font-weight:600; } aside > p { margin:0 0 10px; color:var(--dim); }
+  h2 { font-size:13px; font-weight:600; margin:18px 0 6px; padding-top:12px; border-top:1px solid var(--line); }
+  label.s { display:grid; grid-template-columns:1fr auto; gap:0 8px; margin:8px 0; }
+  label.s output { font-variant-numeric:tabular-nums; color:var(--dim); }
+  label.s.changed output { color:var(--go); }
+  label.s input { grid-column:1/3; width:100%; accent-color:var(--go); margin:2px 0 0; }
+  .row { display:flex; flex-wrap:wrap; gap:6px; }
+  kbd { font:inherit; border:1px solid var(--line); border-radius:4px; padding:0 5px; color:var(--ink); }
+  @media (max-width:760px) { main { grid-template-columns:1fr; grid-template-rows:58% 42%; } aside { border-left:0; border-top:1px solid var(--line); } #steps { width:170px; } }
+</style>
+</head>
+<body>
+<main>
+  <section class="stage">
+    <canvas id="view" tabindex="0" aria-label="Climber on a wall. Steer with W A S D or the arrow keys."></canvas>
+    <div class="bar">
+      <select id="who" aria-label="Character"></select>
+      <button id="auto" aria-pressed="true">Auto route</button>
+      <button id="grips" aria-pressed="false">Grip points</button>
+      <button id="slow" aria-pressed="false">Slow motion</button>
+      <button id="pause" aria-pressed="false">Pause</button>
+      <button id="behind">Behind</button>
+      <button id="sideview">Side</button>
+    </div>
+    <div class="foot">
+      <div class="read"><p id="stat"></p><p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or left stick to climb, drag to look around</p></div>
+      <div class="read"><canvas id="steps" aria-label="Which limbs were holding over the last four seconds"></canvas></div>
+    </div>
+  </section>
+  <aside>
+    <h1>Hold-based climbing</h1>
+    <p>Planted hands and feet never move. The body is worked out from them.</p>
+    <div class="row"><button id="copy">Copy settings</button><button id="reset">Reset</button></div>
+    <div id="sliders"></div>
+  </aside>
+</main>
+<script src="rigs.js"></script>
+<script src="solver.js"></script>
+<script>
+'use strict';
+const { Climber, SETTINGS, defaults, vec: { add, sub, mul, dot, norm, len, clamp, mix } } = Climb;
+const $ = (id) => document.getElementById(id), KEY = 'freeclimb-proto-2';
+const P = defaults();
+let who = 'Othello';
+try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); Object.assign(P, s.P); if (RIGS[s.who]) who = s.who; } catch (e) {}
+const changed = () => { const d = defaults(); return Object.fromEntries(Object.entries(P).filter(([k, v]) => Math.abs(v - d[k]) > 1e-6)); };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ P: changed(), who })); } catch (e) {} };   // only what differs, so new defaults get through
+for (const n of ['Othello', 'Dana', ...Object.keys(RIGS).filter((k) => k !== 'Othello' && k !== 'Dana').sort()]) $('who').add(new Option(n, n, false, n === who));
+let C = new Climber(RIGS[who], P);
+
+// ---------------------------------------------------------------- settings panel
+const inputs = {};
+{
+  let group = '', box = $('sliders');
+  for (const [key, label, def, lo, hi, g, hint] of SETTINGS) {
+    if (key === 'holds' || key === 'course') continue;
+    if (g !== group) {
+      group = g; const h = document.createElement('h2'); h.textContent = g; box.append(h);
+      if (g === 'Slope') {
+        const row = document.createElement('div'); row.className = 'row'; row.id = 'slopes'; box.append(row);
+        for (const a of [45, 55, 70, 90, 110, 125]) { const b = document.createElement('button'); b.textContent = a + '°'; b.dataset.slope = a; b.onclick = () => { P.slope = a; P.course = 0; syncUI(); save(); }; row.append(b); }
+[['Changing slopes', 1], ['Corners', 2], ['Ledges and top', 3]].forEach(([name, n]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.scene = n; b.onclick = () => { P.course = n; autoT = 0; syncUI(); save(); }; row.append(b); });
+      }
+    }
+    const l = document.createElement('label'); l.className = 's'; l.title = hint;
+    const n = document.createElement('span'), o = document.createElement('output'), i = document.createElement('input');
+    n.textContent = label; i.type = 'range'; i.min = lo; i.max = hi; i.step = hi - lo > 8 ? 1 : 0.01;
+    l.append(n, o, i); box.append(l);
+    const show = () => { i.value = P[key]; o.textContent = +(+P[key]).toFixed(2); l.classList.toggle('changed', Math.abs(P[key] - def) > 1e-6); };
+    i.addEventListener('input', () => { P[key] = +i.value; if (key === 'slope') P.course = 0; syncUI(); save(); });
+    inputs[key] = show; show();
+  }
+}
+const syncUI = () => { Object.values(inputs).forEach((f) => f()); $('grips').setAttribute('aria-pressed', P.holds > 0.5); for (const b of document.querySelectorAll('#slopes button')) b.setAttribute('aria-pressed', P.course ? +b.dataset.scene === P.course : +b.dataset.slope === P.slope); };
+syncUI();
+
+// ---------------------------------------------------------------- controls
+let auto = true, slow = false, paused = false, yaw = 0.35, pitch = 0.12, zoom = 1;
+const keys = new Set(), press = (id, v) => $(id).setAttribute('aria-pressed', v);
+const DIRS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+addEventListener('keydown', (e) => {
+  if (!DIRS[e.code] || e.ctrlKey || e.metaKey || (e.target.matches('input,select') && e.code.startsWith('Arrow'))) return;
+  e.preventDefault(); keys.add(e.code); auto = false; press('auto', false);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+$('who').onchange = (e) => { who = e.target.value; C.setRig(RIGS[who]); trail.length = 0; save(); e.target.blur(); };
+$('auto').onclick = () => { auto = !auto; autoT = 0; press('auto', auto); };
+$('slow').onclick = () => { slow = !slow; press('slow', slow); };
+$('pause').onclick = () => { paused = !paused; press('pause', paused); };
+$('grips').onclick = () => { P.holds = P.holds > 0.5 ? 0 : 1; syncUI(); save(); };
+$('behind').onclick = () => { yaw = 0; pitch = 0.05; };
+$('sideview').onclick = () => { yaw = 1.45; pitch = 0.02; };
+$('reset').onclick = () => { Object.assign(P, defaults()); syncUI(); save(); };
+$('copy').onclick = async () => {
+  const text = who + ' ' + JSON.stringify(changed());
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; } catch (e) { prompt('Settings', text); }
+  setTimeout(() => ($('copy').textContent = 'Copy settings'), 1200);
+};
+const view = $('view');
+let drag = null;
+view.onpointerdown = (e) => { drag = [e.clientX, e.clientY]; view.setPointerCapture(e.pointerId); };
+view.onpointermove = (e) => { if (!drag) return; yaw = clamp(yaw - (e.clientX - drag[0]) * 0.006, -1.5, 1.5); pitch = clamp(pitch + (e.clientY - drag[1]) * 0.005, -1.1, 1.1); drag = [e.clientX, e.clientY]; };
+view.onpointerup = view.onpointercancel = () => (drag = null);
+view.addEventListener('wheel', (e) => { e.preventDefault(); zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.5, 2.2); }, { passive: false });
+
+const slopeName = (a) => (a > P.steepest - 1 ? 'too steep to go on' : a < 51 ? 'walkable in the game' : a < 80 ? 'ramp' : a <= 97 ? 'wall' : 'overhang');
+let autoT = 0;
+const R = Math.SQRT1_2, ROUTE = [[2.6, 0, 1], [2.6, 1, 0], [2, 0, 1], [2.4, -R, R], [1.2, 0, 0], [2.4, -1, 0], [2.4, 0, -1], [2.4, R, R], [1.4, 0, 0]];
+const TOURS = { 1: [[7, 0, 1], [1.6, 1, 0], [0.8, 0, 0], [7, 0, 1], [1.6, -1, 0], [5, R, R], [5, -R, R]],      // the changing wall: mostly up
+  2: [[9, 1, 0], [1.5, 0, 1], [10, 1, 0], [1, 0, 0], [8, -1, 0], [1.5, 0, -1], [24, -1, 0], [12, 1, 0]], 3: [[99, 0, 1]] };
+function input(dt) {
+  if (auto) {
+    autoT += dt;
+    const route = TOURS[P.course] || ROUTE; let t = autoT % route.reduce((a, r) => a + r[0], 0);
+    for (const r of route) { if (t < r[0]) return [r[1], r[2]]; t -= r[0]; }
+  }
+  let x = 0, y = 0;
+  for (const k of keys) { x += DIRS[k][0]; y += DIRS[k][1]; }
+  for (const g of navigator.getGamepads ? navigator.getGamepads() : []) if (g && Math.hypot(g.axes[0], g.axes[1]) > 0.2) {
+    x += g.axes[0]; y -= g.axes[1]; if (auto) { auto = false; press('auto', false); }
+  }
+  const m = Math.hypot(x, y);
+  return m > 1 ? [x / m, y / m] : [x, y];
+}
+
+// ---------------------------------------------------------------- drawing
+const g = view.getContext('2d'), LEFT = [95, 178, 230], RIGHT = [240, 160, 75], BODY = [214, 217, 208];
+const rgb = (c, k = 1, a = 1) => `rgba(${c.map((v) => Math.round(clamp(v * k, 0, 255))).join(',')},${a})`;
+const cam = { at: null };
+let W = 0, H = 0, proj;
+const at = (p) => proj(C.toWorld(p)), rockAt = (w) => { const p = C.wall.onto(w); return p; };
+let facing = 0;
+function setCamera() {
+  { const n = C.F.n, flat = Math.hypot(n[0], n[2]), to = Math.atan2(n[0], n[2]); let d = to - facing; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; if (P.course !== 2) facing = 0; else facing += d * (cam.snap ? 1 : 0.06) * Math.min(1, flat * 2); }
+  const turn = yaw + facing;
+  const dpr = Math.min(2, devicePixelRatio || 1), w = view.clientWidth, h = view.clientHeight;
+  if (view.width !== Math.round(w * dpr) || view.height !== Math.round(h * dpr)) { view.width = Math.round(w * dpr); view.height = Math.round(h * dpr); }
+  W = w; H = h; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const size = C.G + C.rig.torso, dist = size * 3.3 * zoom, t = cam.at;
+  const f = [-Math.sin(turn) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(turn) * Math.cos(pitch)], eye = sub(t, mul(f, dist));
+  const right = norm([Math.cos(turn), 0, -Math.sin(turn)]), up = [f[1] * right[2] * -1 + f[2] * right[1], f[0] * right[2] - f[2] * right[0], f[1] * right[0] - f[0] * right[1]];
+  const upn = dot(up, [0, 1, 0]) < 0 ? mul(up, -1) : up, F = Math.min(h * 1.5, w * 1.7);
+  proj = (p) => { const d = sub(p, eye), z = Math.max(10, dot(d, f)); return [w / 2 + (dot(d, right) * F) / z, h / 2 - (dot(d, upn) * F) / z, F / z, z]; };
+}
+const LIGHT = norm([-0.45, 0.6, 0.66]);
+function drawWall() {
+  const size = C.G + C.rig.torso, s = 13 * Math.max(1, zoom * 0.9), nx = Math.ceil((size * 1.9 * zoom) / s) + 4, ny = Math.ceil((size * 1.6 * zoom) / s) + 4;
+  // along the wall's line (up it, or sideways for corners) and across it
+  const above = C.wall.above, along = C.wall.at(C.toWorld([0, above ? 0 : 0.25 * size, 0])).s, across = cam.at[above ? 1 : 0];
+  const i0 = Math.floor((above ? along : across) / s) - nx, j0 = Math.floor((above ? across : along) / s) - ny, pts = [], quads = [];
+  for (let j = 0; j <= 2 * ny; j++) { const row = []; for (let i = 0; i <= 2 * nx; i++) { const x = (i0 + i) * s, y = (j0 + j) * s, w = above ? C.wall.surf(x, y) : C.wall.surf(y, x); row.push({ w, q: proj(w) }); } pts.push(row); }
+  for (let j = 0; j < 2 * ny; j++) for (let i = 0; i < 2 * nx; i++) {
+    const a = pts[j][i], b = pts[j][i + 1], d = pts[j + 1][i], e = pts[j + 1][i + 1];
+    if (a.q[3] <= 11 || b.q[3] <= 11 || d.q[3] <= 11 || e.q[3] <= 11) continue;                                    // behind the camera
+    const p = sub(b.w, a.w), q = sub(d.w, a.w), n = norm([p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]);
+    const h = Math.sin((i0 + i) * 12.9898 + (j0 + j) * 78.233) * 43758.5453, grain = (h - Math.floor(h)) * 0.07;
+    quads.push({ z: a.q[3] + e.q[3], k: 0.34 + 0.72 * Math.max(0, dot(n, LIGHT)) + grain, v: [a.q, b.q, e.q, d.q] });
+  }
+  quads.sort((a, b) => b.z - a.z);
+  for (const { k, v } of quads) {
+    g.fillStyle = g.strokeStyle = `rgb(${(96 * k) | 0},${(107 * k) | 0},${(101 * k) | 0})`;
+    g.beginPath(); v.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.closePath(); g.fill(); g.lineWidth = 0.7; g.stroke();
+  }
+}
+const disc = (w, n, r, fill, stroke, dash) => {   // a ring lying on the rock, around world point w
+  const a = norm(Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [n[2], 0, -n[0]]), b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
+  g.beginPath();
+  for (let i = 0; i <= 16; i++) { const t = (i / 16) * 2 * Math.PI, q = proj(add(add(w, mul(n, 0.6)), add(mul(a, r * Math.cos(t)), mul(b, r * Math.sin(t))))); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = 2; g.setLineDash(dash || []); g.stroke(); g.setLineDash([]); }
+};
+const hull = (pts) => {
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list) => { const o = []; for (const p of list) { while (o.length > 1 && (o.at(-1)[0] - o.at(-2)[0]) * (p[1] - o.at(-2)[1]) - (o.at(-1)[1] - o.at(-2)[1]) * (p[0] - o.at(-2)[0]) <= 0) o.pop(); o.push(p); } o.pop(); return o; };
+  return half(pts).concat(half(pts.slice().reverse()));
+};
+function blob(balls, colour, outline, at2 = at) {        // balls: [point, radius]; drawn as one rounded shape
+  const pts = [];
+  for (const [p, r] of balls) { const q = at2(p); for (let i = 0; i < 18; i++) { const a = (i / 18) * 2 * Math.PI; pts.push([q[0] + Math.cos(a) * r * q[2], q[1] + Math.sin(a) * r * q[2]]); } }
+  const h = hull(pts); g.beginPath(); h.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath();
+  g.fillStyle = colour; g.fill();
+  if (outline) { g.strokeStyle = outline; g.lineWidth = 1.5; g.lineJoin = 'round'; g.stroke(); }
+}
+function bodyParts(J) {
+  const A = C.A, G = C.G, r = C.rig, parts = [], push = (balls, col) => parts.push({ balls, col });
+  J.limbs.forEach((b, l) => {
+    const c = l % 2 ? RIGHT : LEFT, hand = l < 2;
+    if (hand) { push([[b.root, 0.105 * A], [b.mid, 0.075 * A]], rgb(c, 0.82)); push([[b.mid, 0.075 * A], [b.end, 0.055 * A]], rgb(c, 1)); push([[b.end, 0.055 * A], [b.tip, 0.04 * A]], rgb(c, 1.25)); }
+    else { push([[b.root, 0.092 * G], [b.mid, 0.065 * G]], rgb(c, 0.82)); push([[b.mid, 0.062 * G], [b.end, 0.04 * G]], rgb(c, 1)); push([[b.end, 0.042 * G], [b.tip, 0.03 * G]], rgb(c, 1.25)); }
+  });
+  const waist = add(mul(add(J.pelvis, J.chest), 0.5), [0, 0, 0.03 * G]);
+  push([[J.hips[0], 0.085 * G], [J.hips[1], 0.085 * G], [waist, r.hip * 0.95]], rgb(BODY, 0.72));
+  push([[waist, r.hip * 0.95], [J.shoulders[0], 0.1 * A], [J.shoulders[1], 0.1 * A], [J.chest, 0.2 * A]], rgb(BODY, 0.95));
+  const hr = Math.min(13, r.hipHeight * 0.16), hd = add(J.head, mul(norm(sub(J.head, J.chest)), hr * 0.5));     // heads are about 26 cm tall on every grown character
+  push([[hd, hr], [add(hd, [J.look[0] * hr * 0.5, J.look[1] * hr * 0.35, -hr * 0.5]), hr * 0.75]], rgb([238, 236, 224]));
+  // Dana's dress hides the top 25 cm of her legs in the game (measured from her model)
+  if (who === 'Dana') { const hem = (l) => { const b = J.limbs[l]; return add(b.root, mul(sub(b.mid, b.root), 0.6)); }; parts.push({ sheer: true, col: 'rgba(128,150,196,.62)', balls: [[waist, 10], [J.hips[0], 11], [J.hips[1], 11], [hem(2), 10.5], [hem(3), 10.5]] }); }
+  return parts;
+}
+const trail = [], bars = [];
+function draw() {
+  const J = C.pose, centre = C.toWorld(mul(add(J.pelvis, J.chest), 0.5));
+  cam.at = cam.at && len(sub(cam.at, centre)) < 400 ? cam.at.map((v, i) => mix(v, centre[i], 0.08)) : centre;
+  setCamera(); g.fillStyle = '#141817'; g.fillRect(0, 0, W, H); drawWall();
+  if (P.holds > 0.5) for (const w of C.wall.gripsNear(C.toWorld([0, 0.25 * (C.G + C.rig.torso), 0]), (C.G + C.rig.torso) * 1.1)) disc(w, C.wall.at(w).n, 2.4, 'rgba(20,24,22,.55)');
+  for (const t of trail) disc(t.p.w, t.p.n, 2.6, rgb(t.l % 2 ? RIGHT : LEFT, 0.9, 0.5 * (1 - (C.time - t.t) / 6)));
+  C.limbs.forEach((m) => { if (m.id < 2 && !m.swing && !C.pose.limbs[m.id].planted) return; const c = m.id % 2 ? RIGHT : LEFT; if (m.swing) disc(m.swing.goal.w, m.swing.goal.n, 5, null, rgb(c, 1.1), [4, 4]); else disc(m.hold.w, m.hold.n, 5.5, rgb(c, 1, 0.45), rgb(c, 1.2)); });
+  const parts = bodyParts(J);
+  for (const p of parts) if (!p.sheer) blob(p.balls.map(([q, r]) => { const w = C.toWorld(q), d = clamp(C.wall.dist(w), 0, 90); return [rockAt(add(w, C.dirW([d * 0.5, -d * 0.62, -d]))), r]; }), 'rgba(12,16,15,.30)', null, proj);
+  for (const p of parts) p.z = p.balls.reduce((a, [q]) => a + at(q)[3], 0) / p.balls.length;
+  parts.sort((a, b) => b.z - a.z).forEach((p) => blob(p.balls, p.col, '#1a1f1d'));
+}
+function drawSteps() {
+  const c = $('steps'), dpr = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight, x = c.getContext('2d');
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h); x.font = '11px "Segoe UI",sans-serif'; x.textBaseline = 'middle';
+  ['L hand', 'R hand', 'L foot', 'R foot'].forEach((n, l) => {
+    const y = l * 15.5 + 2; x.fillStyle = '#9aa39d'; x.fillText(n, 0, y + 6);
+    x.fillStyle = rgb(l % 2 ? RIGHT : LEFT);
+    for (const b of bars) if (b.on[l]) { const px = 46 + (w - 46) * (1 - (C.time - b.t) / 4); if (px > 46) x.fillRect(px, y, Math.max(1.2, ((w - 46) / 4) * b.dt + 0.6), 11); }
+  });
+}
+let topT = 0, lastT = performance.now(), held = C.limbs.map((m) => m.hold), shown = 0, speed = 0;
+function frame(now) {
+  const real = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  const dt = paused ? 0 : real * (slow ? 0.25 : 1);
+  if (dt > 0) {
+    const a = C.F.o; C.update(dt, input(dt));
+    speed = mix(speed, Math.min(400, len(sub(C.F.o, a)) / dt), 0.05);
+    if (C.done >= 1 && (topT += dt) > 2) { topT = 0; autoT = 0; trail.length = 0; cam.at = null; C.done = 0; C.reset(C.wall.start); C.limbs.forEach((m, l) => (held[l] = m.hold)); }
+    C.limbs.forEach((m, l) => { if (m.hold !== held[l]) { trail.push({ p: held[l], l, t: C.time }); held[l] = m.hold; } });
+    while (trail.length && C.time - trail[0].t > 6) trail.shift();
+    bars.push({ t: C.time, dt, on: C.limbs.map((m) => !m.swing) });
+    while (bars.length && (C.time - bars[0].t > 4 || C.time < bars[0].t)) bars.shift();
+  }
+  draw(); drawSteps();
+  if (now - shown > 250) { shown = now; $('stat').innerHTML = `${who}: <b>${speed.toFixed(0)}</b> cm/s, <b>${C.limbs.filter((m) => !m.swing).length}</b> limbs holding<br>Slope: <b>${C.slopeNow().toFixed(0)}°</b>, ${C.done ? 'on top, walking takes over' : C.top ? 'over the top' : slopeName(C.slopeNow())}`; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

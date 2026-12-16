@@ -1,0 +1,389 @@
+// Hold-based climbing in the game. A part of dllmain.cpp, included inside its namespace: it uses the game calls, the input
+// and the animation blueprint bound there.
+//
+//   solver.h      decides: which hand or foot goes where, and the body that follows from it
+//   rock.h        what the solver knows of the rock, from line traces
+//   climb_pose.h  the body as bone rotations
+//   here          starting, moving the character along, jumping, getting off, and writing the bones
+//
+// Hands and feet are in the world; the actor only comes along behind. The bones are written after it has moved, relative to
+// where it is then, so nothing the actor does can make a hand slide.
+
+// The solver's space is right-handed, [x, height, z]; Unreal's is left-handed, z up.
+auto to_solver(const V3& v) -> hold::V { return {v.x, v.z, v.y}; }
+auto to_ue(const hold::V& v) -> V3 { return {v[0], v[2], v[1]}; }
+
+struct HoldState
+{
+    std::unique_ptr<hold::Rock> rock;
+    UObject* self{};                        // whose traces (they leave out that actor)
+    double since = 1e9;                     // s since the rock was last looked at
+    std::unique_ptr<hold::Climber> c, next; // next: where a climbing jump lands
+    double leap = 0;                        // 0..1 of that jump
+    hold::Body body, from;                  // as shown, in the world; as it was when the jump began
+    double alpha = 0;                       // how much of the pose shows
+    bool shown = false;                     // the bones' alphas aren't zero
+    UObject* inst{};                        // ... in this instance
+    V3 at;                                  // the actor, smoothed
+    V3 left_at;                             // the actor where the climb ended
+    bool falls = false;                     // let go (the fading pose goes with the body) rather than stood up (it stays put)
+    double lift = 0;                        // capsule centre above the hips, standing
+    double forget = 0;
+    // for the log
+    double look_ms = 0, solve_ms = 0;
+    int frames = 0;
+} H;
+
+auto now_ms() -> double
+{
+    static const double per = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1000.0 / static_cast<double>(f.QuadPart); }();
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return static_cast<double>(t.QuadPart) * per;
+}
+
+// trace(), with the parameters' places looked up once: the rock takes thousands
+auto quick_trace(UObject* self, const V3& from, const V3& to, V3& point, V3& normal) -> bool
+{
+    alignas(16) static uint8_t buf[1024];
+    static int o_start = -1, o_end, o_hit, o_ret, o_self;
+    struct Types { uint8_t* data; int32_t num, max; };
+    static int o_types, o_ignore;
+    if (o_start < 0)
+    {
+        o_self = G.line_trace.off(STR("WorldContextObject")), o_end = G.line_trace.off(STR("End")), o_hit = G.line_trace.off(STR("OutHit"));
+        o_ret = G.line_trace.off(STR("ReturnValue")), o_types = G.line_trace.off(STR("ObjectTypes")), o_ignore = G.line_trace.off(STR("bIgnoreSelf"));
+        o_start = G.line_trace.off(STR("Start"));
+    }
+    std::memset(buf, 0, sizeof buf);
+    at<UObject*>(buf, o_self) = self;
+    at<V3>(buf, o_start) = from;
+    at<V3>(buf, o_end) = to;
+    at<Types>(buf, o_types) = {g_object_types, 1, 2};       // only what never moves: the rock is remembered
+    at<bool>(buf, o_ignore) = true;
+    G.kismet->ProcessEvent(G.line_trace.f, buf);
+    if (!at<bool>(buf, o_ret)) return false;
+    point = at<V3>(buf, o_hit + G.hit_point);
+    normal = at<float>(buf, o_hit + G.hit_distance) < 0.01f ? V3{} : at<V3>(buf, o_hit + G.hit_normal);
+    return true;
+}
+
+// Look at the rock around a point, for at most this long
+auto hold_look(UObject* self, const V3& from, double ms) -> void
+{
+    H.self = self;
+    if (!H.rock)
+        H.rock = std::make_unique<hold::Rock>([](const hold::V& a, const hold::V& b, hold::V& p, hold::V& n) {
+            V3 point, normal;
+            if (!quick_trace(H.self, to_ue(a), to_ue(b), point, normal)) return false;
+            p = to_solver(point), n = to_solver(normal);
+            return true;
+        });
+    if (H.since > 5) H.rock->clear();                       // things may have been loaded or opened since
+    H.since = 0;
+    double t0 = now_ms();
+    while (!H.rock->look(to_solver(from), 230, 50) && now_ms() - t0 < ms) {}
+    H.look_ms += now_ms() - t0;
+}
+
+auto hold_ready(Frame& f) -> bool { return CFG(HoldClimbing) != 0 && K.posable && K.inst && K.ch == f.ch; }
+
+// The climb is over: what is shown of it fades from here
+auto hold_release(Frame& f, bool falls) -> void
+{
+    H.c.reset(), H.next.reset();
+    H.falls = falls;
+    H.left_at = location(f.ch);
+}
+
+auto hold_start(Frame& f, const V3& normal) -> bool
+{
+    double t0 = now_ms();
+    int rays = H.rock ? H.rock->rays : 0;
+    hold_look(f.ch, f.loc, 10);
+    if (H.rock->empty()) return false;
+    Call c(G.comp_to_world);
+    c.run(at<UObject*>(f.ch, G.char_mesh));
+    hold::Rig rig = K.rest.rig(c.p<XForm>(STR("ReturnValue")).sz);
+    H.lift = f.half_height - rig.hipHeight;
+    H.rock->out = to_solver(normal);
+    V3 hips = f.loc - kUp * H.lift;
+    H.next.reset();
+    H.c = std::make_unique<hold::Climber>(rig, g_hold, H.rock.get(), to_solver(hips));
+    H.at = f.loc;
+    H.forget = 0;
+    if (CFG(Debug) != 0)
+    {
+        char buf[200];
+        snprintf(buf, sizeof buf, "hold climbing: %d traces and %.1f ms to start, %zu places on the rock known, leg %.0f cm, arm %.0f cm", H.rock->rays - rays,
+                 now_ms() - t0, H.rock->disc_count(), H.c->G, H.c->A);
+        log(buf);
+    }
+    return true;
+}
+
+// Stand here: on the floor under this spot, and clear of the wall
+auto hold_stand(Frame& f, V3 spot, double down, const char* why) -> bool
+{
+    V3 from = spot + kUp * 10;
+    Hit floor = trace(f.ch, from, from - kUp * (down + 10));
+    if (!floor_ok(floor)) return false;
+    V3 to{spot.x, spot.y, floor.point.z + f.half_height + 2.5}, out = flat(C.normal);
+    Hit wall = trace(f.ch, to, to - out * (f.radius + 4));
+    if (wall.hit) to = to + out * (f.radius + 4 - wall.distance);
+    move_to(f.ch, to, false);
+    f.loc = to;
+    set_mode(f.cmc, MOVE_Walking);
+    at<V3>(f.cmc, G.cmc_velocity) = V3{};
+    end_climb(f, why);
+    return true;
+}
+
+// Off the wall: not with the capsule still in it
+auto hold_drop(Frame& f, const V3& push, const char* why) -> void
+{
+    V3 out = flat(C.normal);
+    Hit wall = trace(f.ch, f.loc, f.loc - out * (f.radius + 4));
+    if (wall.hit) move_to(f.ch, f.loc + out * (f.radius + 4 - wall.distance), false);
+    let_go(f, push, why);
+}
+
+// A climbing jump: the same climber, further along the rock. Both bodies are worked out; in between, one becomes the other.
+auto hold_leap(Frame& f) -> bool
+{
+    hold::Climber& c = *H.c;
+    double up = std::max(f.fwd, 0.6), size = std::hypot(up, f.right);
+    double far = CFG(ClimbJumpSpeed) * CFG(ClimbJumpTime) * c.G / 100;
+    auto path = H.rock->walk(H.rock->onto(c.carrier()), c.dirW({f.right / size, up / size, 0}), far);
+    size_t good = 0;
+    for (size_t i = 1; i < path.size(); ++i)
+    {
+        const auto& q = path[i];
+        double slope = std::acos(std::clamp(q.n[1], -1.0, 1.0)) / hold::RAD;
+        if (!H.rock->known(q.p) || q.n[1] > g_max_wall_z || slope > g_hold.steepest - 4) break;
+        good = i;
+    }
+    if (good * hold::Wall::STEP < 0.35 * c.A) return false;
+    H.next = std::make_unique<hold::Climber>(c.rig, g_hold, H.rock.get(), path[good].p);
+    H.from = H.body;
+    H.leap = 0;
+    return true;
+}
+
+auto hold_tick(Frame& f, double dt) -> void
+{
+    if (at<uint8_t>(f.cmc, G.cmc_mode) != MOVE_None)
+    {
+        end_climb(f, "the game changed the movement mode");
+        return;
+    }
+    if (stamina_left(f.st) <= 0) return hold_drop(f, C.normal * 120, "out of stamina");
+    if (f.drop) return hold_drop(f, C.normal * 150, "let go");
+    if (f.jump && f.fwd < -0.5 && !H.c->topping) return hold_drop(f, C.normal * 450 + kUp * 380, "jumped off");
+
+    hold_look(f.ch, to_ue(H.body.carrier), 1.5);
+    if ((H.forget += dt) > 2) H.forget = 0, H.rock->forget(400);
+    double t0 = now_ms();
+    if (f.jump && !H.next && !H.c->topping && stamina_left(f.st) >= CFG(StaminaJump) * 0.5 && hold_leap(f))
+        set_climb_state(f.st, f.ch, kActionClimbJump);      // the game charges it once
+
+    bool moving = std::hypot(f.fwd, f.right) > 0.15;
+    if (H.next)
+    {
+        H.leap += dt / 0.45;
+        H.body = hold::between(H.from, hold::bodyOf(*H.next), std::min(1.0, H.leap), H.next->rig);
+        if (H.leap >= 1) H.c = std::move(H.next), H.next.reset();
+    }
+    else
+    {
+        H.c->P = g_hold;
+        H.rock->out = H.c->F.n;
+        H.c->update(dt, f.right, f.fwd);
+        H.body = hold::bodyOf(*H.c);
+        set_climb_state(f.st, f.ch, moving || H.c->topping ? kActionClimb : kActionClimbStand);
+    }
+    H.solve_ms += now_ms() - t0;
+    ++H.frames;
+    hold::Climber& c = *H.c;
+    C.normal = to_ue(H.body.n);
+
+    // ---- the actor comes along: the capsule where it would be if the character stood on its hips' place
+    V3 want = to_ue(H.body.carrier) + kUp * H.lift;
+    if (c.topping)
+    {
+        V3 stand{want.x, want.y, c.top.stand[1] + f.half_height + 2.5};
+        want = want + (stand - want) * hold::ramp(0.5, 1.0, c.top.t);
+    }
+    H.at = H.at + (want - H.at) * hold::decay(16, dt);
+    move_to(f.ch, H.at, false);
+    f.loc = H.at;
+    V3 in = V3{-C.normal.x, -C.normal.y, 0};
+    if (len(in) > 0.15) face(f.ch, norm(in));
+
+    // ---- getting off
+    if (c.topping)
+    {
+        if ((c.done || (c.top.t > 1 && moving)) && !hold_stand(f, f.loc, f.half_height + 60, "climbed over the top"))
+            hold_drop(f, V3{}, "no ground on top after all");
+        return;
+    }
+    if (H.next) return;
+    if (f.fwd < -0.2 && hold_stand(f, f.loc, f.half_height + 10, "reached the floor")) return;
+    if (C.normal.z > g_max_wall_z + 0.06 && moving && hold_stand(f, f.loc, f.half_height + 60, "the slope became walkable")) return;
+    if (H.rock->dist(H.body.carrier) > c.ride + 50) hold_drop(f, C.normal * 80, "no wall");
+}
+
+// Every frame, after the actor has moved: the bones
+auto hold_pose(Frame& f, double dt) -> void
+{
+    H.since += dt;
+    bool on = C.state == State::Holding && H.c;
+    if (H.c && !on) hold_release(f, true);                  // the climb ended some other way
+    if (H.inst != K.inst) H.inst = K.inst, H.alpha = 0, H.shown = false;
+    if (!K.inst || !K.posable) return;
+    H.alpha = std::clamp(H.alpha + (on ? dt / 0.25 : -dt / 0.22), 0.0, 1.0);
+    if (H.alpha <= 0)
+    {
+        if (H.shown)
+            for (auto& n : K.pose) if (n.alpha >= 0) at<float>(K.inst, n.alpha) = 0.f;
+        H.shown = false;
+        return;
+    }
+    Call c(G.comp_to_world);
+    c.run(at<UObject*>(f.ch, G.char_mesh));
+    XForm x = c.p<XForm>(STR("ReturnValue"));
+    hold::Quat back = hold::inverse({x.qx, x.qy, x.qz, x.qw});
+    V3 origin{x.tx, x.ty, x.tz};
+    if (!on && H.falls) origin = origin - (location(f.ch) - H.left_at);
+    auto dir = [&](const hold::V& v) { V3 u = to_ue(v); return hold::turn(back, {u.x, u.y, u.z}); };
+    auto place = [&](const hold::V& v) { V3 u = to_ue(v) - origin; return hold::mul(hold::turn(back, {u.x, u.y, u.z}), 1 / std::max(0.01, x.sz)); };
+    hold::Shape s = H.body.s;
+    for (auto& l : s.limbs) l = {place(l.root), place(l.mid), place(l.end), place(l.tip), dir(l.n)};
+    s.pelvis = place(s.pelvis), s.chest = place(s.chest), s.up = dir(s.up), s.look = dir(s.look);
+    for (int i = 0; i < 2; ++i) s.hips[i] = place(s.hips[i]), s.girdle[i] = place(s.girdle[i]);
+    hold::Bones b = hold::poseBones(K.rest, s);
+    float a = static_cast<float>(H.alpha * H.alpha * (3 - 2 * H.alpha));
+    for (int i = 0; i < hold::POSED; ++i)
+    {
+        const PoseNode& n = K.pose[i];
+        if (n.alpha < 0) continue;
+        hold::Angles r = hold::angles(b.rot[i]);
+        if (!std::isfinite(r.pitch + r.yaw + r.roll + b.pos[i][0] + b.pos[i][1] + b.pos[i][2])) continue;
+        at<Rot>(K.inst, n.rot) = Rot{r.pitch, r.yaw, r.roll};
+        at<V3>(K.inst, n.pos) = V3{b.pos[i][0], b.pos[i][1], b.pos[i][2]};
+        at<float>(K.inst, n.alpha) = a;
+    }
+    H.shown = true;
+    for (int l = 0; l < 4; ++l)                             // for the test bench: where each hand and foot was told to be
+    {
+        K.target[l] = to_ue(H.body.s.limbs[l].end);
+        K.swing[l] = H.body.planted[l] ? -1 : on && H.c->limbs[l].swinging ? H.c->limbs[l].swing.t : 0.5;
+    }
+}
+
+// ---------------------------------------------------------------- settings.txt
+// In the mod's folder, written by the mod itself from the list in solver.h when it isn't there. Read again whenever it's saved.
+struct Option { const char* name; double* value; double normal, min, max; const char* group; const char* help; };
+auto options() -> std::vector<Option>&
+{
+    static std::vector<Option> all = [] {
+        std::vector<Option> v;
+        v.push_back({"HoldClimbing", &setting("HoldClimbing"), 1, 0, 1, "Mode", "1 = hands and feet stay on their holds, 0 = the older climbing (v0.61). Counts from the next time you grab a wall"});
+        hold::Params normal;
+        for (auto& s : hold::SETTINGS) v.push_back({s.name, &(g_hold.*s.value), normal.*s.value, s.min, s.max, s.group, s.help});
+        return v;
+    }();
+    return all;
+}
+
+auto settings_file() -> std::wstring { return mod_dir() + L"\\settings.txt"; }
+
+auto settings_write(const std::vector<bool>& there, bool fresh) -> void
+{
+    FILE* fh = _wfopen(settings_file().c_str(), fresh ? L"w" : L"a");
+    if (!fh) return log("settings.txt: can't write it");
+    if (fresh)
+        fprintf(fh, "# Free Climb settings. Edit a number and save: the game picks it up within a second, even while you climb.\n"
+                    "# A # starts a comment. To go back to a normal value, delete its line and restart the game; delete the file to reset everything.\n"
+                    "# Lengths are shares of the character's own arm or leg, so they suit tall and short characters alike.\n");
+    std::string group;
+    auto& all = options();
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        if (there[i]) continue;
+        if (group != all[i].group) group = all[i].group, fprintf(fh, "\n# ------------ %s\n", group.c_str());
+        fprintf(fh, "\n# %s.\n# Normal %g, from %g to %g\n%s = %g\n", all[i].help, all[i].normal, all[i].min, all[i].max, all[i].name, all[i].normal);
+    }
+    fclose(fh);
+}
+
+auto settings_tick(double dt) -> void
+{
+    static double wait = 0;
+    static FILETIME seen{};
+    static bool first = true;
+    if ((wait -= dt) > 0) return;
+    wait = 0.5;
+    auto& all = options();
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    std::vector<bool> there(all.size(), false);
+    if (!GetFileAttributesExW(settings_file().c_str(), GetFileExInfoStandard, &a))
+    {
+        for (auto& o : all) *o.value = o.normal;
+        settings_write(there, true);
+        first = false;
+        log("settings.txt written with the normal values");
+        GetFileAttributesExW(settings_file().c_str(), GetFileExInfoStandard, &a);
+        seen = a.ftLastWriteTime;
+        return;
+    }
+    if (CompareFileTime(&a.ftLastWriteTime, &seen) == 0) return;
+    FILE* fh = _wfopen(settings_file().c_str(), L"r");
+    if (!fh) return;                                        // the editor still has it: next time
+    std::vector<double> got(all.size());
+    char line[512];
+    std::string said;
+    int lines = 0;
+    while (fgets(line, sizeof line, fh))
+    {
+        ++lines;
+        char name[96], rest[64] = "";
+        char* p = line;
+        if (static_cast<uint8_t>(p[0]) == 0xEF) p += 3;     // a byte order mark
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || !*p) continue;
+        if (sscanf(p, "%95[A-Za-z0-9_] = %63s", name, rest) != 2) { said += " [line " + std::to_string(lines) + " not understood]"; continue; }
+        for (char* q = rest; *q; ++q) if (*q == ',') *q = '.';                        // 0,9 is fine too
+        char* end = rest;
+        double v = strtod(rest, &end);
+        size_t i = 0;
+        while (i < all.size() && _stricmp(all[i].name, name) != 0) ++i;
+        if (i == all.size()) { said += std::string(" [no setting called ") + name + "]"; continue; }
+        if (end == rest || !std::isfinite(v)) { said += std::string(" [") + name + " isn't a number]"; continue; }
+        got[i] = std::clamp(v, all[i].min, all[i].max);
+        if (got[i] != v) said += std::string(" [") + name + " kept within its range]";
+        there[i] = true;
+    }
+    fclose(fh);
+    if (lines == 0) return;                                 // caught halfway through being saved
+    seen = a.ftLastWriteTime;
+    bool missing = false;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        missing = missing || !there[i];
+        double v = there[i] ? got[i] : all[i].normal;
+        if (*all[i].value == v) continue;
+        *all[i].value = v;
+        char buf[96];
+        snprintf(buf, sizeof buf, " %s = %g", all[i].name, v);
+        said += buf;
+    }
+    log("settings.txt read:" + (said.empty() ? std::string(" nothing changed") : said));
+    if (first && missing)                                   // settings added by a newer version
+    {
+        settings_write(there, false);
+        GetFileAttributesExW(settings_file().c_str(), GetFileExInfoStandard, &a);
+        seen = a.ftLastWriteTime;
+    }
+    first = false;
+}

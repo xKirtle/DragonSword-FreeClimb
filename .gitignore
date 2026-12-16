@@ -1,0 +1,19 @@
+# read from the game's paks with tools/anim/read_skeletons.py
+build_inputs/
+# built: main.dll, the animation pak (holds retargeted Mixamo animations) and its limb tables
+build_output/
+native/build/
+/build/
+*.pak
+*.dll
+*.zip
+# function table of the game's exe, cached by research/fn.py
+*.npy
+# Mixamo downloads and Blender / Unreal output
+*.fbx
+*.uasset
+*.uexp
+__pycache__/
+*.log
+.vscode/
+.claude/settings.local.json

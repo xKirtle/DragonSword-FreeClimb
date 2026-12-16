@@ -1,0 +1,2 @@
+# Git Bash scripts must keep LF on Windows
+*.sh text eol=lf

@@ -1,0 +1,89 @@
+# DragonSword Awakening: Free Climb
+
+An unofficial mod for **DragonSword Awakening** (Steam, Windows) that lets your character climb walls and steep slopes
+on foot, at the cost of stamina, without a familiar.
+
+Not affiliated with the game's developer or publisher. Use at your own risk; back up your save before installing.
+
+**Status: in development, no release yet.** It works in game, tested with Othello and Dana. The other characters have
+only been tested outside the game.
+
+## Features
+
+- **Hands and feet hold on.** A planted hand or foot stays where it was put until it's moved to a new hold, and the
+  body follows from there. There are no canned climbing animations: every move is worked out from the rock in front
+  of the character.
+- **Fits each character.** Steps and posture are measured in the character's own arm and leg lengths.
+- **Slopes, overhangs, ledges and corners.** From slopes just too steep to walk, through vertical walls, to overhangs
+  of up to 130 degrees from level ground, and over the top onto level ground.
+- **Uses the game's stamina.** Climbing costs what the game itself lists for climbing: nothing while hanging still.
+- **Adjustable while you play.** Speed, stride, posture and more in a text file that's re-read when you save it.
+
+## Controls
+
+| Do this | Keyboard | Controller |
+| --- | --- | --- |
+| Grab a wall | walk into it, or jump at it | same |
+| Climb | W A S D | left stick |
+| Jump up the wall | Space | A |
+| Jump off the wall | Space while holding back | A while holding back |
+| Let go | X | B |
+
+These are fixed for now: the mod doesn't read the game's own key bindings yet.
+
+## Settings
+
+The mod writes `DS\Binaries\Win64\ue4ss\Mods\FreeClimb\settings.txt` the first time it runs. Each setting in it has a
+short explanation, its normal value and its range. Edit a number and save: the game picks it up within a second, even
+while you climb. Delete the file to go back to the normal values.
+
+| Setting | Normal | What it does |
+| --- | --- | --- |
+| `Speed` | 0.9 | leg lengths climbed per second |
+| `Stride` | 1.2 | how far each limb moves per step, in arm lengths |
+| `HipsFromWall` | 0.55 | how far the hips stay from the wall, in leg lengths |
+| `SteepestClimbable` | 130 | degrees from level ground; 90 is vertical, more is an overhang |
+| `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
+
+## Known gaps
+
+- Fingers don't grip; they keep the pose of the game's own animation.
+- Attacking and dodging aren't blocked while climbing.
+- Invisible walls can be climbed.
+- Ledges still jolt some characters.
+
+## Build
+
+Needs the game on Steam with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0.0** installed.
+
+1. **The native part** (`native/`) is a UE4SS C++ mod: Visual Studio 2022 with the C++ workload, Rust, and RE-UE4SS
+   with its submodules at v4.0.0 (30afe5ff). Use a short build path, as MSBuild fails on paths over 260 characters:
+
+       cmake -B C:\fcb -S native -G "Visual Studio 17 2022" -A x64 -DRE_UE4SS_DIR=<RE-UE4SS checkout>
+       cmake --build C:\fcb --config Game__Shipping__Win64 --target FreeClimbNative
+
+2. **The animation pak** gives the characters the blueprint that lets the mod pose their bones. Without it they climb
+   but aren't posed. `tools\anim\build.ps1` makes it with Blender and Unreal Engine 5.3 from the game's skeletons and a
+   few Mixamo animations. Neither is included here; [FINDINGS.md](FINDINGS.md#4-animation-pipeline) says how to get
+   them.
+3. **Install**, with the game closed:
+
+       tools\install.ps1 -BuildDir C:\fcb
+
+To check it loaded, look for `[FreeClimb] native part: ready` in `DS\Binaries\Win64\ue4ss\UE4SS.log`. To uninstall,
+delete the `FreeClimb` folder in `ue4ss\Mods` and `zz_FreeClimb-WindowsClient_P.pak` in `DS\Content\Paks`.
+
+## For developers
+
+- `FreeClimb/`: the mod's Lua script.
+- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round` or `rock`).
+- `prototype/`: the climbing in a browser page, with sliders, slopes, ledges and corners. Serve the folder with
+  `python -m http.server --directory prototype` and open it.
+- `tools/`: install script, animation pipeline and in-game test bench.
+- `research/`: scripts for finding functions in the game's exe.
+- [FINDINGS.md](FINDINGS.md): how it all works and what was learned, dead ends included.
+  [DEVELOPMENT.md](DEVELOPMENT.md) has older notes.
+
+## License
+
+[MIT](LICENSE). DragonSword Awakening and its assets belong to their owners.

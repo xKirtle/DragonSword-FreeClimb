@@ -1,0 +1,11 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "FreeClimb animation tools",
+	"Description": "Builds FreeClimb's post-process IK animation blueprints (Python can't author animation graphs).",
+	"Category": "FreeClimb",
+	"EnabledByDefault": true,
+	"Plugins": [ { "Name": "IKRig", "Enabled": true } ],
+	"Modules": [ { "Name": "FCAnimTools", "Type": "Editor", "LoadingPhase": "Default" } ]
+}
