@@ -46,6 +46,7 @@ while you climb. Delete the file to go back to the normal values.
 | `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
 | `ClothGravity` | 30000 | how strongly capes and coats hang down while climbing; 0 leaves them as the game has them |
 | `ClothCalm` | 0 | how quickly swinging cloth settles; 5 is calmer, 20 hardly swings |
+| `ClimbReplay` | 0 | 1 turns on keys to [record a climb and replay it](tools/film/README.md) with any character, for making videos |
 
 **One character only.** Any setting can be changed for a single character: add a part with their name at the end of the
 file. Cloth settings can also be for part of the cloth, by a word in the names of its bones:

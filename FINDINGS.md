@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.80**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.81**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello and Dana (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
@@ -734,7 +734,7 @@ pose hides the animation.
   The landing pose is also settled for a second instead of a third of one: after a sideways jump the knees used to turn on for half a second.
 - `LeapTime = 6` in `tune.txt` shows a jump in slow motion. It keeps that value until the game restarts or it's set back to 0.9.
 
-- **Scenarios for recording (v0.80, `native/film.h`, `tools/film/README.md`).** Found on the way: the HUD is the `UserWidget`s with
+- **Scenarios for recording (v0.80, on with `ClimbReplay` since v0.81; `native/film.h`, `tools/film/README.md`).** Found on the way: the HUD is the `UserWidget`s with
   `IsInViewport()`; `SetRenderOpacity(0)` hides them. The sky shows `DsNewSkyActor_BP_C.TimeOfDay` (seconds) when `PlayTime` is off and
   `UseLocalTimeOfDay` on: looks only, the world's time isn't touched. `DsPlayerController:ServerSwitchPC(slot)` switches character.
   Never capture the game with ffmpeg's `gfxcapture`: the graphics driver failed as ffmpeg ended, twice, and the game crashed with it.

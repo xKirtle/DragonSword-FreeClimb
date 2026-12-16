@@ -3,8 +3,8 @@
 Climb something once, and any character can play it again the same way, for you to record with OBS, the NVIDIA app or whatever
 you like. The HUD is hidden, the sun is on the wall, and the camera is the one you had, steadied.
 
-`tools\install.ps1 -DebugKeys` turns the keys on: it copies `scenes` here to the mod's folder `film\scenes`, and the keys
-work while that folder exists.
+`ClimbReplay = 1` in the mod's `settings.txt` turns the keys on, at once. `tools\install.ps1 -DebugKeys` also copies the ready-made
+scenarios from `scenes` here to the mod's folder `film\scenes`.
 
 | Key | |
 |---|---|

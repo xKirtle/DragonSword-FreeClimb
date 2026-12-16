@@ -318,6 +318,7 @@ auto options() -> std::vector<Option>&
         v.push_back({"ClothAway", &setting("ClothAway"), 0.5, 0, 2, "Cloth", "How far from the wall they hang. 0 = straight down, 0.5 = 27 degrees off"});
         v.push_back({"ClothTrail", &setting("ClothTrail"), 1, 0, 1, "Cloth", "1 = cloth lags behind when an arm or leg swings, 0 = it swings round with it"});
         v.push_back({"ClothCalm", &setting("ClothCalm"), 0, 0, 60, "Cloth", "How quickly swinging cloth settles. 0 = as the game has it, 5 = calmer, 20 = hardly swings"});
+        v.push_back({"ClimbReplay", &setting("ClimbReplay"), 0, 0, 1, "Debug", "1 = keys to record a climb and replay it with any character, for making videos. Delete: start and finish recording. Right, Left: to the next or previous one. Up: play. Down: pause, then stop. Saved in film\\scenes"});
         return v;
     }();
     return all;

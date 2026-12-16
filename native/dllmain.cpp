@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.80"
+#define FREECLIMB_VERSION "0.81"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -79,6 +79,7 @@ namespace
     Setting g_settings[] = {
         {"Enabled", 1},
         {"Debug", 0},              // log state once a second
+        {"ClimbReplay", 0},        // keys to record a climb and replay it (film.h); in settings.txt
         {"HoldClimbing", 1},       // 1: hands and feet stay on their holds (solver.h), 0: the animation-led climbing of v0.61.
                                    // Its own settings are hold::SETTINGS, in settings.txt
         {"ClimbTempo", 1.45},      // climbing speed as a multiple of the character's own climbing animation's (Dana 51,

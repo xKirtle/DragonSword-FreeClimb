@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ filming
 // Scenarios for recording with OBS and the like: the player climbs something once, and any character can play it again, with
 // the HUD hidden, the sun on the wall and the camera as it was. Or a scene is a script: lines that say where to climb.
-// On only while there's a folder film\scenes in the mod's folder; the scenes are the files in it (tools/film/README.md).
+// On with ClimbReplay = 1 in settings.txt; the scenes are the files in film\scenes in the mod's folder (tools/film/README.md).
 //   Delete: start recording what the player does; again: finish
 //   Right, Left: to the start of the next scene, the one before      Up: play, or go on      Down: pause; again: stop
 
@@ -426,15 +426,14 @@ auto film_record_end() -> void
 auto film_ask(Frame& f) -> void
 {
     static double next = 0;
-    static bool on = false;
     static Key right{STR("Right")}, left{STR("Left")}, up{STR("Up")}, down{STR("Down")}, del{STR("Delete")};
     std::wstring word;
     if (now_ms() > next)
     {
         next = now_ms() + 250;
-        on = GetFileAttributesW(film_dir().c_str()) != INVALID_FILE_ATTRIBUTES;
+        CreateDirectoryW((mod_dir() + L"\\film").c_str(), nullptr), CreateDirectoryW(film_dir().c_str(), nullptr);
         std::wstring file = mod_dir() + L"\\film\\do.txt";
-        if (FILE* fh = on ? _wfopen(file.c_str(), L"r") : nullptr)
+        if (FILE* fh = _wfopen(file.c_str(), L"r"))
         {
             char b[64] = "";
             if (fscanf(fh, "%63s", b) == 1) word = std::wstring(b, b + strlen(b));
@@ -442,7 +441,6 @@ auto film_ask(Frame& f) -> void
             DeleteFileW(file.c_str());
         }
     }
-    if (!on) return;
     static bool held = false;
     const wchar_t* key = key_down(f.pc, right) ? L"next" : key_down(f.pc, left) ? L"before" : key_down(f.pc, up) ? L"play" : key_down(f.pc, down) ? L"pause"
                          : key_down(f.pc, del) ? L"record" : nullptr;
@@ -560,6 +558,12 @@ auto film_replay(Frame& f, double dt) -> bool
 // Before the climb logic: the scene's input in place of the player's
 auto film_input(Frame& f, double dt) -> void
 {
+    if (CFG(ClimbReplay) == 0)          // turned off in the middle of something, too
+    {
+        if (M.records) film_record_end();
+        if (M.stage != Film::Off) film_end(f, "turned off");
+        return;
+    }
     f.loc = location(f.ch);
     film_ask(f);
     if (M.records)
