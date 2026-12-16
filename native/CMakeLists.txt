@@ -19,3 +19,4 @@ add_library(FreeClimbNative SHARED dllmain.cpp)
 target_include_directories(FreeClimbNative PRIVATE .)
 target_link_libraries(FreeClimbNative PUBLIC UE4SS)
 set_target_properties(FreeClimbNative PROPERTIES OUTPUT_NAME main)
+target_link_options(FreeClimbNative PRIVATE /PDBALTPATH:%_PDB%)   # no build folder in the DLL

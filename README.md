@@ -5,8 +5,17 @@ on foot, at the cost of stamina, without a familiar.
 
 Not affiliated with the game's developer or publisher. Use at your own risk; back up your save before installing.
 
-**Status: in development, no release yet.** It works in game, tested with Othello and Dana. The other characters have
-only been tested outside the game.
+**Status: released, still being polished.** Climbing works in game. Not every character has been checked there yet, mostly for how
+their cloth hangs: see [CHARACTERS.md](CHARACTERS.md).
+
+## Install
+
+1. Install [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0.0** for the game, if you don't have it yet.
+2. Download `FreeClimb-v….zip` from the [latest release](https://github.com/xKirtle/DragonSword-FreeClimb/releases/latest).
+3. With the game closed, unpack it into the game's folder: the one that has `DS` in it.
+
+To uninstall, delete the `FreeClimb` folder in `DS\Binaries\Win64\ue4ss\Mods` and `zz_FreeClimb-WindowsClient_P.pak` in
+`DS\Content\Paks`. If climbing doesn't work, look for `[FreeClimb] native part: ready` in `DS\Binaries\Win64\ue4ss\UE4SS.log`.
 
 ## Features
 
@@ -89,9 +98,6 @@ Needs the game on Steam with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0
 3. **Install**, with the game closed:
 
        tools\install.ps1 -BuildDir C:\fcb
-
-To check it loaded, look for `[FreeClimb] native part: ready` in `DS\Binaries\Win64\ue4ss\UE4SS.log`. To uninstall,
-delete the `FreeClimb` folder in `ue4ss\Mods` and `zz_FreeClimb-WindowsClient_P.pak` in `DS\Content\Paks`.
 
 ## For developers
 
