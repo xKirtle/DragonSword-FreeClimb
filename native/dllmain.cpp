@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.81"
+#define FREECLIMB_VERSION "0.82"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {

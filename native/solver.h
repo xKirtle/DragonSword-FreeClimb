@@ -23,10 +23,10 @@ namespace hold
     struct Params
     {
         double adapt = 1, steepest = 130;
-        double speed = 0.9, stride = 1.2, handDelay = 0.25, airTime = 0.72;
-        double surge = 0.6, weight = 0.55, lean = 0.8, twist = 0.8, hipTurn = 0.6, follow = 10;
+        double speed = 1, stride = 2, handDelay = 0.1, airTime = 0.68;
+        double surge = 1, weight = 0.55, lean = 0.8, twist = 0.8, hipTurn = 0.6, follow = 10;
         double hipsOut = 0.55, chestOut = 0.78, handHeight = 0.5, footDrop = 0.64, footWidth = 1.4, kneeSplay = 12, elbowOut = 20;
-        double minStep = 0.45, lift = 0.15;
+        double minStep = 0.45, lift = 0.15, armStretch = 0.35;
         double holds = 0, spacing = 24;
         double bumps = 7;   // how uneven the rock is taken to be, cm (not a setting)
     };
@@ -40,7 +40,7 @@ namespace hold
     };
     inline const Setting SETTINGS[] = {
         {"Speed", &Params::speed, 0.3, 2, "Rhythm", "Leg lengths climbed per second"},
-        {"Stride", &Params::stride, 0.5, 1.7, "Rhythm", "How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves"},
+        {"Stride", &Params::stride, 0.5, 2.4, "Rhythm", "How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves. Edges and corners keep it to 1.2"},
         {"HandFollowsFoot", &Params::handDelay, 0, 0.6, "Rhythm", "How long after the foot lifts the hand goes, as a share of a step. 0 = together"},
         {"ReachDuration", &Params::airTime, 0.35, 0.95, "Rhythm", "Share of a step the limb is in the air. Lower = snappier, with a pause on the hold"},
         {"Surge", &Params::surge, 0, 1, "Body", "0 = glides at constant speed, 1 = only rises when a limb pushes or pulls"},
@@ -58,6 +58,7 @@ namespace hold
         {"ElbowsOut", &Params::elbowOut, 0, 85, "Posture", "Degrees. 0 = elbows hang straight down"},
         {"SmallestStep", &Params::minStep, 0, 0.8, "Limbs", "In arm lengths. A limb waits for the body to pull up rather than take a smaller step than this"},
         {"LiftOffRock", &Params::lift, 0.02, 0.35, "Limbs", "How far a moving hand or foot comes away from the rock"},
+        {"ArmStretch", &Params::armStretch, 0, 0.45, "Limbs", "How much further the hands reach when climbing up, in arm lengths. 0 = the arms stay well bent"},
         {"PostureFollowsSlope", &Params::adapt, 0, 1.5, "Slope", "0 = the same posture on every slope"},
         {"SteepestClimbable", &Params::steepest, 95, 155, "Slope", "Degrees from level ground: 90 = vertical, more = overhang. Beyond this you can hold on and climb down, but not go further"},
         {"GripPoints", &Params::holds, 0, 1, "Wall", "0 = grab anywhere, 1 = only at generated grip points"},
@@ -347,7 +348,7 @@ namespace hold
         }
 
       private:
-        double gain[4]{}, shortBy[4]{}, rest = 0, still = 0, leadDir[2]{0, 1};
+        double gain[4]{}, shortBy[4]{}, tight = 0, high = 0, rest = 0, still = 0, leadDir[2]{0, 1};
         bool ahead[4]{}, edge = false;
         struct Pair { int hand = 0, foot = 2; bool handGone = false, footGone = false; } pair;
         bool has_pair = false;
@@ -413,7 +414,7 @@ namespace hold
         void drawn(double q[2]) const
         {
             q[0] = q[1] = 0;
-            for (auto& m : limbs) { V h = home(m.id); q[0] += (m.eff[0] - h[0]) / 4; q[1] += (m.eff[1] - h[1]) / 4; }
+            for (auto& m : limbs) { V h = home(m.id); q[0] += (m.eff[0] - h[0]) / 4; q[1] += (m.eff[1] - h[1] - (isHand(m.id) ? high : 0)) / 4; }
         }
 
         // ---- where things belong, relative to the body
@@ -455,7 +456,10 @@ namespace hold
             return h;
         }
         double speedNow() const { return P.speed * G * pace; }
-        double strideNow() const { return P.stride * A; }
+        // long reaches on open rock, careful ones at an edge or a corner
+        double careful(double v, double edge) const { return mix(v, std::min(v, edge), tight); }
+        double stretch(double up) const { return P.armStretch * std::max(0.0, up) * (1 - tight); }
+        double strideNow() const { return careful(P.stride, 1.2) * A; }
         double stepTime() const { return strideNow() / (2 * speedNow()); }     // a hand and a foot per step, two steps a cycle
 
         // ---- choosing the next hold for limb l, climbing in direction dir (or settling: dir null)
@@ -476,7 +480,8 @@ namespace hold
             // (arms are measured to the wrist, half a hand below the hold)
             double root[2] = {body[0] + s * (isHand(l) ? rig.shoulder : rig.hip), isHand(l) ? body[1] + rig.torso + 0.5 * rig.hand : body[1]};
             double full = isHand(l) ? A : G, out = isHand(l) ? B.chestOut * A * 0.8 : B.hipsOut * G * 0.8;
-            double rMax = std::sqrt(std::max(1.0, (0.93 * full) * (0.93 * full) - out * out));
+            // Reaching up, the shoulder rises and slides toward the hold: it can be that much further away
+            double most = full * (1 + (isHand(l) && dir ? stretch(dir[1]) : 0)), rMax = std::sqrt(std::max(1.0, (0.93 * most) * (0.93 * most) - out * out));
             auto legal = [&](double q[2]) {
                 for (int i = 0; i < 2; i++)
                 {
@@ -510,7 +515,7 @@ namespace hold
             V joint = toWorld({body[0] + s * (isHand(l) ? rig.shoulder : rig.hip), body[1] + (at ? (*at)[1] : isHand(l) ? rig.torso : 0), at ? (*at)[2] : out / 0.8});
             auto reach = [&](const Hold& h) { return len(sub(add(h.w, h.off), joint)); };
             double nearest = (isHand(l) ? mix(0.3, 0.1, ramp(0.2, 0.5, pull / A)) : 0.3) * full;
-            auto ok = [&](const Hold& h) { double r = reach(h); return h.n[1] > limit && r < 0.95 * full && r > nearest && s * (h.l[0] - o[0]) > 0 && wall->known(h.w); };
+            auto ok = [&](const Hold& h) { double r = reach(h); return h.n[1] > limit && r < 0.95 * most && r > nearest && s * (h.l[0] - o[0]) > 0 && wall->known(h.w); };
             auto clash = [&](const V& w) {
                 for (auto& m : limbs) if (m.id != l && len(sub((m.swinging ? m.swing.goal : m.hold).w, w)) < 6) return true;
                 return false;
@@ -646,6 +651,8 @@ namespace hold
             bool uneven = ahead[HL] || ahead[HR], swinging = false;
             for (auto& m : limbs) uneven = uneven || dot(m.hold.n, F.n) < 0.85, swinging = swinging || m.swinging;
             edge = pull > 0.08 * A || uneven;
+            high += ((dir ? 1.25 * A * stretch(dir[1]) : 0) - high) * decay(4, dt);     // the body stays over its feet all the same
+            tight += ((uneven ? 1 : 0) - tight) * decay(uneven ? 8 : 2, dt);
             if (dir)
             {
                 idle = 0;
@@ -726,7 +733,7 @@ namespace hold
             for (int i = 0; i < 2; i++)
             {
                 double want = dir ? dir[i] * v : 0, push = has_Qh ? (to[i] - Qh[i]) / dt : 0;
-                Q[i] += dt * (mix(want, push, dir ? P.surge : 1) + (to[i] + lead[i] + want * late - Q[i]) * 3.5);
+                Q[i] += dt * (mix(want, push, dir ? careful(P.surge, 0.6) : 1) + (to[i] + lead[i] + want * late - Q[i]) * 3.5);
             }
             if (dir && dir[1] > 0.3) startTop();
             pose = solvePose(dt);

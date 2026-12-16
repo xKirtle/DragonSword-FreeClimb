@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.81**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.82**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello and Dana (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
@@ -742,3 +742,12 @@ pose hides the animation.
   Dana did. The recording has the path too. The replay steers back to it, its clock waits for a character that's behind and runs faster for one
   ahead, and a jump always goes with the stick as recorded: a correction downwards at that moment made it a jump off the wall. Dana replayed within
   14 cm on the wall, Othello within 93 cm just after jumps.
+- **Fewer, bigger moves (v0.82).** v0.81 felt like many little adjustments although each hand and foot already moved an arm's length: it was five moves
+  a second with the body gliding along. Now `Stride` 2 (was 1.2), `Surge` 1 (0.6), `HandFollowsFoot` 0.1 (0.25), `ReachDuration` 0.68 (0.72), `Speed` 1 (0.9):
+  a third fewer moves, 40% longer, at nearly the same speed, and the body pulls up with each. At edges and corners the stride goes back to 1.2 and
+  the surge to 0.6 (`tight` in `solver.h`): long reaches round them were jerky. `run.sh steps` measures all this.
+- **Stretched arms (v0.82, `ArmStretch`).** The arm was only 77% straight as the hand caught on, since holds were chosen for a level shoulder, and a reaching
+  shoulder rises and slides. Holds further up make it 90%, but higher hands also drew the body up until the trailing leg ran out and yanked it back
+  (5 g for everyone); the body's place now leaves that extra out (`high`). Making the body wait for the catch did little. A jump from a
+  stretched arm locked it straight in the crouch, and the elbow flipped (Viola): the crouch is now only as deep as the arms allow.
+- A `settings.txt` from an older version keeps that version's normal values, as it has them all written out: delete it to get the new ones.

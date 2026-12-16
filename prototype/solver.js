@@ -19,11 +19,11 @@
     ['course', 'Scene', 0, 0, 3, 'Slope', '0 = one slope, 1 = changing slopes, 2 = corners, 3 = ledges and the top'],
     ['adapt', 'Posture follows slope', 1, 0, 1.5, 'Slope', '0 = the same posture on every slope'],
     ['steepest', 'Steepest climbable', 130, 95, 155, 'Slope', 'Degrees. Beyond this the climber can hold on and climb down, but not go further'],
-    ['speed', 'Speed', 0.9, 0.3, 2, 'Rhythm', 'Leg lengths climbed per second'],
-    ['stride', 'Stride', 1.2, 0.5, 1.7, 'Rhythm', 'How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves'],
-    ['handDelay', 'Hand follows foot', 0.25, 0, 0.6, 'Rhythm', 'How long after the foot lifts the hand goes. 0 = together'],
-    ['airTime', 'Reach duration', 0.72, 0.35, 0.95, 'Rhythm', 'Share of a step the limb is in the air. Lower = snappier, with a pause on the hold'],
-    ['surge', 'Surge', 0.6, 0, 1, 'Body', '0 = glides at constant speed, 1 = only rises when a limb pushes or pulls'],
+    ['speed', 'Speed', 1, 0.3, 2, 'Rhythm', 'Leg lengths climbed per second'],
+    ['stride', 'Stride', 2, 0.5, 2.4, 'Rhythm', 'How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves. Edges and corners keep it to 1.2'],
+    ['handDelay', 'Hand follows foot', 0.1, 0, 0.6, 'Rhythm', 'How long after the foot lifts the hand goes. 0 = together'],
+    ['airTime', 'Reach duration', 0.68, 0.35, 0.95, 'Rhythm', 'Share of a step the limb is in the air. Lower = snappier, with a pause on the hold'],
+    ['surge', 'Surge', 1, 0, 1, 'Body', '0 = glides at constant speed, 1 = only rises when a limb pushes or pulls'],
     ['weight', 'Weight shift', 0.55, 0, 1.2, 'Body', 'Hips move over the foot that carries the weight'],
     ['lean', 'Lean', 0.8, 0, 1.3, 'Body', 'Torso lines up from the feet to the hands'],
     ['twist', 'Chest turn', 0.8, 0, 1.4, 'Body', 'Shoulder rises and turns in with the reaching hand'],
@@ -38,6 +38,7 @@
     ['elbowOut', 'Elbows out', 20, 0, 85, 'Posture', 'Degrees. 0 = elbows hang straight down'],
     ['minStep', 'Smallest step', 0.45, 0, 0.8, 'Limbs', 'In arm lengths. A limb waits for the body to pull up rather than take a smaller step than this'],
     ['lift', 'Lift off rock', 0.15, 0.02, 0.35, 'Limbs', 'How far a moving hand or foot comes away from the rock'],
+    ['armStretch', 'Arm stretch', 0.35, 0, 0.45, 'Limbs', 'How much further the hands reach when climbing up, in arm lengths. 0 = the arms stay well bent'],
     ['holds', 'Grip points', 0, 0, 1, 'Wall', '0 = grab anywhere, 1 = only generated grip points'],
     ['spacing', 'Grip spacing', 24, 12, 45, 'Wall', 'cm between generated grip points'],
     ['bumps', 'Bumpiness', 7, 0, 18, 'Wall', 'cm'],
@@ -288,7 +289,7 @@
       for (const m of this.limbs) { h(m.hold); m.effW = r(m.effW); if (m.swing) { h(m.swing.from); h(m.swing.goal); m.swing.to = r(m.swing.to); } }
     }
     // where the limbs draw the body to
-    drawn() { const q = [0, 0]; for (const m of this.limbs) { const h = this.home(m.id); q[0] += (m.eff[0] - h[0]) / 4; q[1] += (m.eff[1] - h[1]) / 4; } return q; }
+    drawn() { const q = [0, 0]; for (const m of this.limbs) { const h = this.home(m.id); q[0] += (m.eff[0] - h[0]) / 4; q[1] += (m.eff[1] - h[1] - (isHand(m.id) ? this.high || 0 : 0)) / 4; } return q; }
 
     // ---- where things belong, relative to the body
     home(l) {
@@ -316,7 +317,10 @@
       return h;
     }
     speedNow() { return this.P.speed * this.G * this.pace; }
-    strideNow() { return this.P.stride * this.A; }
+    // long reaches on open rock, careful ones at an edge or a corner
+    careful(v, edge) { return mix(v, Math.min(v, edge), this.tight || 0); }
+    stretch(up) { return this.P.armStretch * Math.max(0, up) * (1 - (this.tight || 0)); }
+    strideNow() { return this.careful(this.P.stride, 1.2) * this.A; }
     stepTime() { return this.strideNow() / (2 * this.speedNow()); }     // a hand and a foot per step, two steps a cycle
 
     // ---- choosing the next hold for limb l, climbing in direction dir (or settling: dir null)
@@ -334,7 +338,8 @@
       // (arms are measured to the wrist, half a hand below the hold)
       const root = isHand(l) ? [body[0] + s * r.shoulder, body[1] + r.torso + 0.5 * r.hand] : [body[0] + s * r.hip, body[1]];
       const full = isHand(l) ? this.A : this.G, out = isHand(l) ? this.B.chestOut * this.A * 0.8 : this.B.hipsOut * this.G * 0.8;
-      const rMax = Math.sqrt(Math.max(1, (0.93 * full) ** 2 - out * out));
+      // Reaching up, the shoulder rises and slides toward the hold: it can be that much further away
+      const most = full * (1 + (isHand(l) && dir ? this.stretch(dir[1]) : 0)), rMax = Math.sqrt(Math.max(1, (0.93 * most) ** 2 - out * out));
       const legal = (q) => {
         q = q.slice();
         for (let i = 0; i < 2; i++) {
@@ -359,7 +364,7 @@
       const J = this.pose, at = J && (isHand(l) ? J.chest : J.pelvis);                                 // from where the shoulder or hip really is
       const joint = this.toWorld([body[0] + s * (isHand(l) ? r.shoulder : r.hip), body[1] + (at ? at[1] : isHand(l) ? r.torso : 0), at ? at[2] : out / 0.8]);
       const reach = (h) => len(sub(add(h.w, h.off), joint));
-      const ok = (h) => h.n[1] > limit && reach(h) < 0.95 * full && reach(h) > (isHand(l) ? mix(0.3, 0.1, ramp(0.2, 0.5, this.pull / this.A)) : 0.3) * full && s * (h[0] - o[0]) > 0;
+      const ok = (h) => h.n[1] > limit && reach(h) < 0.95 * most && reach(h) > (isHand(l) ? mix(0.3, 0.1, ramp(0.2, 0.5, this.pull / this.A)) : 0.3) * full && s * (h[0] - o[0]) > 0;
       const clash = (w) => this.limbs.some((m) => m.id !== l && len(sub((m.swing ? m.swing.goal : m.hold).w, w)) < 6);
       let hold = this.holdAt(l, place(i0));
       if (!ok(hold)) {
@@ -451,6 +456,8 @@
       // ---- steps
       const T = this.stepTime() / Math.max(mag, 0.4);
       const uneven = this.ahead[HL] || this.ahead[HR] || this.limbs.some((m) => dot(m.hold.n, this.F.n) < 0.85); this.edge = this.pull > 0.08 * this.A || uneven;
+      this.high = (this.high || 0) + ((dir ? 1.25 * this.A * this.stretch(dir[1]) : 0) - (this.high || 0)) * decay(4, dt);     // the body stays over its feet all the same
+      this.tight = (this.tight || 0) + ((uneven ? 1 : 0) - (this.tight || 0)) * decay(uneven ? 8 : 2, dt);
       if (going) {
         this.idle = 0;
         if (!this.pair) { this.pair = this.nextPair(dir); this.clock = 0; }
@@ -511,7 +518,7 @@
       const before = this.Q.slice();
       for (let i = 0; i < 2; i++) {
         const want = dir ? dir[i] * v : 0, push = this.Qh ? (Qh[i] - this.Qh[i]) / dt : 0;
-        this.Q[i] += dt * (mix(want, push, dir ? P.surge : 1) + (Qh[i] + this.lead[i] + want * late - this.Q[i]) * 3.5);
+        this.Q[i] += dt * (mix(want, push, dir ? this.careful(P.surge, 0.6) : 1) + (Qh[i] + this.lead[i] + want * late - this.Q[i]) * 3.5);
       }
       if (dir && dir[1] > 0.3) this.startTop();
       this.pose = this.solvePose(dt);

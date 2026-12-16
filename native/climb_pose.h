@@ -286,10 +286,12 @@ namespace hold
         {
             for (int l = 0; l < 4; l++) off[l] = on[l] = 1;
             looked = STEPS;
+            crouches();
         }
         // All of it. Call more() until it's false before it's shown past the crouch.
         Leap(const Body& from, const Body& to, const V& along, const Rig& rig, Wall* wall) : a(from), b(to), r(rig), rock(wall), A(rig.upper + rig.fore), G(rig.thigh + rig.shin), way(norm(along))
         {
+            crouches();
             // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach, the chest closer to
             // the rock and the hips a little further off it, so that the knees have room and needn't open.
             const V dir = norm(add(mul(way, 0.7), mul(UP, 0.8))), in = mul(b.n, -std::min(0.25 * A, std::max(0.0, rock->dist(b.s.pelvis) - 0.4 * G)));
@@ -428,6 +430,20 @@ namespace hold
         int looked = 0;
         double open[2][STEPS + 1]{};         // how far each knee opens, over the jump
         V way, hang{}, lean{};
+        double dip = 0.1 * G;
+
+        // Down for the push, but no further than the hands that hold on can follow: an arm that's reaching has little left
+        V down() const { return norm(add(mul(way, -0.6), mul(UP, -1))); }
+        void crouches()
+        {
+            for (int l = 0; l < 4; l++)
+            {
+                if (!isHand(l)) continue;
+                const V d = sub(a.s.limbs[l].end, a.s.limbs[l].root);
+                const double most = std::max(len(d), 0.94 * A);
+                while (dip > 0 && len(sub(d, mul(down(), dip))) > most) dip = std::max(0.0, dip - 0.005 * G);
+            }
+        }
 
         double opened(int l, double t) const
         {
@@ -465,7 +481,7 @@ namespace hold
             double u = air(t), go = ease(1 - std::pow(1 - u, 1.15));
             V p = lerp(a.s.pelvis, add(b.s.pelvis, mul(hang, 1 - risen(t))), go);
             double crouch = ramp(0, PUSH, t) * (1 - ramp(0, 0.35, u)), sag = std::sin(PI * clamp((t - CATCH + 0.06) / 0.2, 0, 1));
-            p = add(p, mul(norm(add(mul(way, -0.6), mul(UP, -1))), 0.1 * G * crouch));
+            p = add(p, mul(down(), dip * crouch));
             p = add(p, mul(UP, -0.025 * G * sag * sag));
             p = add(p, mul(norm(add(a.n, b.n)), 0.16 * G * std::sin(PI * u) * std::sin(PI * u)));
             Spot c = rock->at(p);

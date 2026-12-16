@@ -39,8 +39,9 @@ while you climb. Delete the file to go back to the normal values.
 
 | Setting | Normal | What it does |
 | --- | --- | --- |
-| `Speed` | 0.9 | leg lengths climbed per second |
-| `Stride` | 1.2 | how far each limb moves per step, in arm lengths |
+| `Speed` | 1 | leg lengths climbed per second |
+| `Stride` | 2 | how far each limb moves per step, in arm lengths; shorter means more, smaller steps |
+| `ArmStretch` | 0.35 | how much further the hands reach when climbing up; 0 keeps the arms well bent |
 | `HipsFromWall` | 0.55 | how far the hips stay from the wall, in leg lengths |
 | `SteepestClimbable` | 130 | degrees from level ground; 90 is vertical, more is an overhang |
 | `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
@@ -90,7 +91,7 @@ delete the `FreeClimb` folder in `ue4ss\Mods` and `zz_FreeClimb-WindowsClient_P.
 ## For developers
 
 - `FreeClimb/`: the mod's Lua script.
-- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump` or `rock`).
+- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump`, `steps` or `rock`).
 - `prototype/`: the climbing in a browser page, with sliders, slopes, ledges and corners. Serve the folder with
   `python -m http.server --directory prototype` and open it.
 - `tools/`: install script, animation pipeline, in-game test bench, and scenarios for recording (`tools/film`).
