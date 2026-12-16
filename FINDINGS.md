@@ -4,9 +4,9 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.82**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-16): **v0.83**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
-(`HoldClimbing = 0`). Tested in game on Othello and Dana (the cloth on
+(`HoldClimbing = 0`). Tested in game on Othello, Dana and Roxy (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
 
 ## Contents
@@ -750,4 +750,16 @@ pose hides the animation.
   shoulder rises and slides. Holds further up make it 90%, but higher hands also drew the body up until the trailing leg ran out and yanked it back
   (5 g for everyone); the body's place now leaves that extra out (`high`). Making the body wait for the catch did little. A jump from a
   stretched arm locked it straight in the crouch, and the elbow flipped (Viola): the crouch is now only as deep as the arms allow.
+- **Straighter legs (v0.83, `LegStretch`).** The leg was 88% straight as its foot let go. One fixed push gave 88% for some and a locked knee (and jolts) for
+  others, as it depends on the build and the slope. So the climber corrects the push (`pushes`) at each foot that lets go, all but its first from rest:
+  0.93 in the middle, 0.89 to 0.96 for most. The feet may reach 0.97 of the leg where the hands stop at 0.93 of the arm.
+- **Roxy's wobbly thighs (v0.83).** The thigh itself turns as smoothly as anyone's. Roxy has `Bone_thigh_shake_L/R`, the soft part of the thigh, done with the
+  same KawaiiPhysics as cloth, so it got a cape's gravity and swung up to 23 degrees (280 a second) as the leg turned. Bones with `shake` in their name are now left as the
+  game has them: under 3 degrees for 99% of a climb. These bones turn in place, so their position shows nothing; the bench records how they turn. The hips
+  (`Bone_hip_L/R`) jiggled for the same reason, up to 47 degrees. Roxy has no real cloth, only soft parts and hair, so the cloth changes are off for
+  Roxy (`kCharacters` in `hold_mode.h`): hips under 1 degree. The user confirmed it.
+- **Climbing on after the key was let go (v0.83).** Seen by the user, not reproduced. The solver stops within about half a second, so the key must still have
+  counted as held; the likely way is a menu or message taking the keyboard as the key comes up. A key now counts only if Windows has it down too, and
+  `UE4SS.log` says `input: the game takes A for held, but it isn't` when that happens.
+- Open: hanging still beside a corner, the body can go on trembling (a few cm, 1 stop in 15 in `run.sh stop`; v0.82 too). No hand or foot moves.
 - A `settings.txt` from an older version keeps that version's normal values, as it has them all written out: delete it to get the new ones.

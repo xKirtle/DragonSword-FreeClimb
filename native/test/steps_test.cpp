@@ -21,7 +21,7 @@ int main(int argc, char** argv)
     struct Way { const char* name; double right, up; int scene; double slope; } ways[] = {{"up", 0, 1, 0, 90}, {"down", 0, -1, 0, 90}, {"sideways", 1, 0, 0, 90}, {"diagonal", 0.7, 0.7, 0, 90}, {"up, slope 70", 0, 1, 0, 70}, {"up, overhang 110", 0, 1, 0, 110}};
     for (auto& way : ways)
     {
-        std::vector<double> len_[2], air[2]; std::vector<double> pace, most, land, height; double reach[4]{}; const char* who = ""; std::vector<double> jolts; double secs = 0, path = 0, jerk = 0, strain = 0, slip = 0; int n = 0, small[2]{};
+        std::vector<double> len_[2], air[2]; std::vector<double> pace, most, land, height, push, knee; double last[4]{}; double reach[4]{}; const char* who = ""; std::vector<double> jolts; double secs = 0, path = 0, jerk = 0, strain = 0, slip = 0; int n = 0, small[2]{};
         for (auto& q : RIGS)
         {
             if (only && strcmp(only, q.name)) continue;
@@ -42,6 +42,9 @@ int main(int argc, char** argv)
                     int f = isHand(m.id) ? 0 : 1;
                     if (m.swinging && !was[m.id]) began[m.id] = T, reach[m.id] = 0;
                     auto& B = c.pose.limbs[m.id]; double out = len(sub(B.end, B.root)) / (len(sub(B.mid, B.root)) + len(sub(B.end, B.mid)));
+                    if (f && m.swinging && !was[m.id] && T > 2) push.push_back(last[m.id]);       // the leg as it lets go: the end of its push
+                    if (f && !m.swinging && was[m.id] && T > 2) knee.push_back(out);              // and as it lands: the drawn-up knee
+                    last[m.id] = out;
                     if (m.swinging && m.swing.t > 0.5) reach[m.id] = std::max(reach[m.id], out);
                     if (!f && !m.swinging && was[m.id] && T > 2) most.push_back(reach[m.id]), land.push_back(out), height.push_back((B.end[1] - B.root[1]) / A);
                     if (!m.swinging && was[m.id] && T > 2) { double d = len(sub(m.hold.w, from[m.id])) / (f ? G : A); len_[f].push_back(d), air[f].push_back(T - began[m.id]); if (d < 0.4) small[f]++; }
@@ -56,6 +59,7 @@ int main(int argc, char** argv)
         printf("%-17s %3.0f cm/s |", way.name, path / secs);
         for (int f = 0; f < 2; f++) printf(" %s %.2f (10%% under %.2f) limb, %.2f s, %.1f moves/s, %2.0f%% tiny |", f ? "foot" : "hand", mid(len_[f], 0.5), mid(len_[f], 0.1), mid(air[f], 0.5), len_[f].size() / secs, 100.0 * small[f] / std::max<size_t>(1, len_[f].size()));
         printf(" arm %.2f..%.2f..%.2f, at the catch %.2f, %.2f up |", mid(most, 0.1), mid(most, 0.5), mid(most, 0.9), mid(land, 0.5), mid(height, 0.5));
+        printf(" leg pushes to %.2f..%.2f..%.2f, lands at %.2f |", mid(push, 0.1), mid(push, 0.5), mid(push, 0.9), mid(knee, 0.5));
         printf(" body pace %.2f..%.2f | jolt %.1f half, %.1f 90%%, %.1f g (%s), strain %.2f, slip %.2f\n", mid(pace, 0.1), mid(pace, 0.9), mid(jolts, 0.5), mid(jolts, 0.9), jerk, who, strain, slip);
     }
 }

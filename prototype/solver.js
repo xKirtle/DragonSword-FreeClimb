@@ -39,6 +39,7 @@
     ['minStep', 'Smallest step', 0.45, 0, 0.8, 'Limbs', 'In arm lengths. A limb waits for the body to pull up rather than take a smaller step than this'],
     ['lift', 'Lift off rock', 0.15, 0.02, 0.35, 'Limbs', 'How far a moving hand or foot comes away from the rock'],
     ['armStretch', 'Arm stretch', 0.35, 0, 0.45, 'Limbs', 'How much further the hands reach when climbing up, in arm lengths. 0 = the arms stay well bent'],
+    ['legStretch', 'Leg stretch', 0.93, 0.8, 0.96, 'Limbs', 'How straight a leg gets at the end of its push when climbing up, 1 = straight'],
     ['holds', 'Grip points', 0, 0, 1, 'Wall', '0 = grab anywhere, 1 = only generated grip points'],
     ['spacing', 'Grip spacing', 24, 12, 45, 'Wall', 'cm between generated grip points'],
     ['bumps', 'Bumpiness', 7, 0, 18, 'Wall', 'cm'],
@@ -294,7 +295,7 @@
     // ---- where things belong, relative to the body
     home(l) {
       const r = this.rig, P = this.B, s = sideOf(l);
-      return isHand(l) ? [s * r.shoulder * 1.15, r.torso + P.handHeight * this.A] : [s * r.hip * P.footWidth, -P.footDrop * this.G];
+      return isHand(l) ? [s * r.shoulder * 1.15, r.torso + P.handHeight * this.A] : [s * r.hip * P.footWidth, -(P.footDrop + (this.push || 0)) * this.G];
     }
     // hanging still isn't symmetric: one hand and the other foot sit a little higher
     restOffset(l) { return (l === HL || l === FR ? 0.1 : -0.1) * this.A; }
@@ -425,6 +426,12 @@
     startSwing(l, dir, dur) {
       const m = this.limbs[l], goal = this.pickHold(l, dir, dur);
       if (goal === m.hold) return;                                                     // nowhere better to go
+      if (!isHand(l) && dir && dir[1] > 0.7 && m.went && m.went[1] > 0.7 && (this.tight || 0) < 0.1) {
+        // the end of this leg's push (not its first, from rest): was it as straight as it should get? That differs with the build and the slope
+        const out = len(sub(this.pose.limbs[l].end, this.pose.limbs[l].root)) / this.G;
+        this.pushes = clamp((this.pushes || 0) + 0.6 * (this.P.legStretch - out), -0.1, 0.2);
+      }
+      m.went = dir ? dir.slice() : null;
       m.swing = { from: m.hold, to: goal.w, goal, t: 0, dur, dir: dir ? dir.slice() : null };
     }
 
@@ -457,6 +464,7 @@
       const T = this.stepTime() / Math.max(mag, 0.4);
       const uneven = this.ahead[HL] || this.ahead[HR] || this.limbs.some((m) => dot(m.hold.n, this.F.n) < 0.85); this.edge = this.pull > 0.08 * this.A || uneven;
       this.high = (this.high || 0) + ((dir ? 1.25 * this.A * this.stretch(dir[1]) : 0) - (this.high || 0)) * decay(4, dt);     // the body stays over its feet all the same
+      this.push = (this.push || 0) + ((dir ? (this.pushes || 0) * Math.max(0, dir[1]) * (1 - (this.tight || 0)) : 0) - (this.push || 0)) * decay(4, dt);     // the feet further below, as far as it takes
       this.tight = (this.tight || 0) + ((uneven ? 1 : 0) - (this.tight || 0)) * decay(uneven ? 8 : 2, dt);
       if (going) {
         this.idle = 0;
@@ -680,12 +688,12 @@
       // would still come off, the hard limit.
       let worst = 0;
       const p0 = pelvis, c0 = chest, shift = (v) => { pelvis = add(pelvis, v); chest = add(chest, v); };
-      const within = (hi, loHand, loFoot, plantedOnly) => {
+      const within = (most, loHand, loFoot, plantedOnly) => {
         for (let it = 0, moved = true; moved && it < (plantedOnly ? 60 : 14); it++) {
           moved = false;
           const R = rootsAt();
           for (const m of L) {
-            const l = m.id, full = isHand(l) ? A : G, lo = isHand(l) ? loHand : loFoot;
+            const l = m.id, full = isHand(l) ? A : G, lo = isHand(l) ? loHand : loFoot, hi = isHand(l) || plantedOnly ? most : most + 0.04;
             const on = m.swing ? ramp(plantedOnly && !K ? 0.7 : 0.45, plantedOnly && !K ? 1 : 0.95, m.swing.t) : 1;
             if (on <= 0 || (K && K.let && isHand(l))) continue;
             const root = isHand(l) ? shrug(R[l], ends[l]) : R[l], d = sub(ends[l], root), D = len(d);

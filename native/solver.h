@@ -26,7 +26,7 @@ namespace hold
         double speed = 1, stride = 2, handDelay = 0.1, airTime = 0.68;
         double surge = 1, weight = 0.55, lean = 0.8, twist = 0.8, hipTurn = 0.6, follow = 10;
         double hipsOut = 0.55, chestOut = 0.78, handHeight = 0.5, footDrop = 0.64, footWidth = 1.4, kneeSplay = 12, elbowOut = 20;
-        double minStep = 0.45, lift = 0.15, armStretch = 0.35;
+        double minStep = 0.45, lift = 0.15, armStretch = 0.35, legStretch = 0.93;
         double holds = 0, spacing = 24;
         double bumps = 7;   // how uneven the rock is taken to be, cm (not a setting)
     };
@@ -59,6 +59,7 @@ namespace hold
         {"SmallestStep", &Params::minStep, 0, 0.8, "Limbs", "In arm lengths. A limb waits for the body to pull up rather than take a smaller step than this"},
         {"LiftOffRock", &Params::lift, 0.02, 0.35, "Limbs", "How far a moving hand or foot comes away from the rock"},
         {"ArmStretch", &Params::armStretch, 0, 0.45, "Limbs", "How much further the hands reach when climbing up, in arm lengths. 0 = the arms stay well bent"},
+        {"LegStretch", &Params::legStretch, 0.8, 0.96, "Limbs", "How straight a leg gets at the end of its push when climbing up, 1 = straight"},
         {"PostureFollowsSlope", &Params::adapt, 0, 1.5, "Slope", "0 = the same posture on every slope"},
         {"SteepestClimbable", &Params::steepest, 95, 155, "Slope", "Degrees from level ground: 90 = vertical, more = overhang. Beyond this you can hold on and climb down, but not go further"},
         {"GripPoints", &Params::holds, 0, 1, "Wall", "0 = grab anywhere, 1 = only at generated grip points"},
@@ -348,7 +349,7 @@ namespace hold
         }
 
       private:
-        double gain[4]{}, shortBy[4]{}, tight = 0, high = 0, rest = 0, still = 0, leadDir[2]{0, 1};
+        double gain[4]{}, shortBy[4]{}, tight = 0, high = 0, push = 0, pushes = 0, rest = 0, still = 0, leadDir[2]{0, 1};
         bool ahead[4]{}, edge = false;
         struct Pair { int hand = 0, foot = 2; bool handGone = false, footGone = false; } pair;
         bool has_pair = false;
@@ -421,7 +422,7 @@ namespace hold
         V home(int l) const
         {
             double s = sideOf(l);
-            return isHand(l) ? V{s * rig.shoulder * 1.15, rig.torso + B.handHeight * A, 0} : V{s * rig.hip * B.footWidth, -B.footDrop * G, 0};
+            return isHand(l) ? V{s * rig.shoulder * 1.15, rig.torso + B.handHeight * A, 0} : V{s * rig.hip * B.footWidth, -(B.footDrop + push) * G, 0};
         }
         // hanging still isn't symmetric: one hand and the other foot sit a little higher
         double restOffset(int l) const { return (l == HL || l == FR ? 0.1 : -0.1) * A; }
@@ -613,6 +614,13 @@ namespace hold
             Limb& m = limbs[l];
             Hold goal = settled(l, pickHold(l, dir, dur));
             if (goal.id == m.hold.id) return;                                          // nowhere better to go
+            if (!isHand(l) && dir && dir[1] > 0.7 && m.swing.has_dir && m.swing.dir[1] > 0.7 && tight < 0.1)
+            {
+                // the end of this leg's push (not its first, from rest): was it as straight as it should get? That differs
+                // with the build and the slope
+                const double out = len(sub(pose.limbs[l].end, pose.limbs[l].root)) / G;
+                pushes = clamp(pushes + 0.6 * (P.legStretch - out), -0.1, 0.2);
+            }
             m.swing = Swing{};
             m.swing.from = m.hold, m.swing.goal = goal, m.swing.to = goal.w, m.swing.dur = dur;
             if (dir) m.swing.has_dir = true, m.swing.dir[0] = dir[0], m.swing.dir[1] = dir[1];
@@ -652,6 +660,7 @@ namespace hold
             for (auto& m : limbs) uneven = uneven || dot(m.hold.n, F.n) < 0.85, swinging = swinging || m.swinging;
             edge = pull > 0.08 * A || uneven;
             high += ((dir ? 1.25 * A * stretch(dir[1]) : 0) - high) * decay(4, dt);     // the body stays over its feet all the same
+            push += ((dir ? pushes * std::max(0.0, dir[1]) * (1 - tight) : 0) - push) * decay(4, dt);     // the feet further below, as far as it takes
             tight += ((uneven ? 1 : 0) - tight) * decay(uneven ? 8 : 2, dt);
             if (dir)
             {
@@ -954,7 +963,7 @@ namespace hold
             // would still come off, the hard limit.
             double worst = 0;
             const V p0 = pelvis, c0 = chest;
-            auto within = [&](double hi, double loHand, double loFoot, bool hard) {
+            auto within = [&](double most, double loHand, double loFoot, bool hard) {
                 bool moved_ = true;
                 for (int it = 0; moved_ && it < (hard ? 60 : 14); it++)
                 {
@@ -964,7 +973,7 @@ namespace hold
                     for (int l = 0; l < 4; l++)
                     {
                         const Limb& m = L[l];
-                        double full = isHand(l) ? A : G, lo = isHand(l) ? loHand : loFoot;
+                        double full = isHand(l) ? A : G, lo = isHand(l) ? loHand : loFoot, hi = isHand(l) || hard ? most : most + 0.04;
                         double on = m.swinging ? ramp(hard && !K ? 0.7 : 0.45, hard && !K ? 1 : 0.95, m.swing.t) : 1;
                         if (on <= 0 || (K && K->let > 0 && isHand(l))) continue;
                         V root = isHand(l) ? shrug(R[l], ends[l]) : R[l], d = sub(ends[l], root);

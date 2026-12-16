@@ -69,7 +69,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.82"
+#define FREECLIMB_VERSION "0.83"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -578,6 +578,7 @@ namespace
         const wchar_t* name;
         FName fname{};
         bool made = false;
+        double stuck = 0;       // s the game has taken it for held though it isn't
         auto get() -> FName
         {
             if (!made) fname = FName(name, FNAME_Add), made = true;
@@ -594,6 +595,15 @@ namespace
         c.p<FName>(STR("Key")) = k.get();   // FKey: KeyName, then a details pointer left null
         c.run(pc);
         return c.p<bool>(STR("ReturnValue"));
+    }
+    // Held down, as the game sees it and as the keyboard has it. When a menu or message takes the keyboard just as a key is let
+    // go, the game never hears of it and goes on taking the key for held.
+    auto key_held(UObject* pc, Key& k, int vk, double dt) -> bool
+    {
+        if (!key_down(pc, k)) return k.stuck = 0, false;
+        if (GetAsyncKeyState(vk) & 0x8000) return k.stuck = 0, true;
+        if (k.stuck < 0.25 && (k.stuck += dt) >= 0.25) log(std::string("input: the game takes ") + (vk == VK_SPACE ? std::string("Space") : std::string(1, static_cast<char>(vk))) + " for held, but it isn't");
+        return false;
     }
     auto key_axis(UObject* pc, Key& k) -> double
     {
@@ -2057,10 +2067,10 @@ namespace
         if (C.jump <= 0) set_climb_state(f.st, f.ch, moving ? kActionClimb : kActionClimbStand);
     }
 
-    auto read_input(Frame& f) -> void
+    auto read_input(Frame& f, double dt) -> void
     {
-        double fwd = (key_down(f.pc, kW) ? 1 : 0) - (key_down(f.pc, kS) ? 1 : 0) + key_axis(f.pc, kPadY);
-        double right = (key_down(f.pc, kD) ? 1 : 0) - (key_down(f.pc, kA) ? 1 : 0) + key_axis(f.pc, kPadX);
+        double fwd = (key_held(f.pc, kW, 'W', dt) ? 1 : 0) - (key_held(f.pc, kS, 'S', dt) ? 1 : 0) + key_axis(f.pc, kPadY);
+        double right = (key_held(f.pc, kD, 'D', dt) ? 1 : 0) - (key_held(f.pc, kA, 'A', dt) ? 1 : 0) + key_axis(f.pc, kPadX);
         f.fwd = std::clamp(std::abs(fwd) < 0.2 ? 0.0 : fwd, -1.0, 1.0);
         f.right = std::clamp(std::abs(right) < 0.2 ? 0.0 : right, -1.0, 1.0);
 
@@ -2072,8 +2082,8 @@ namespace
         f.wish = cam_fwd * f.fwd + cam_right * f.right;
         if (len(f.wish) > 1) f.wish = norm(f.wish);
 
-        bool jump = key_down(f.pc, kSpace) || key_down(f.pc, kPadA);
-        bool drop = key_down(f.pc, kX) || key_down(f.pc, kPadB);
+        bool jump = key_held(f.pc, kSpace, VK_SPACE, dt) || key_down(f.pc, kPadA);
+        bool drop = key_held(f.pc, kX, 'X', dt) || key_down(f.pc, kPadB);
         f.jump = jump && !C.prev_jump;
         f.drop = drop && !C.prev_drop;
         C.prev_jump = jump;
@@ -2731,7 +2741,8 @@ namespace
     auto bench_plan() -> const std::vector<BenchSeg>& { return kPlans[std::clamp(static_cast<int>(CFG(BenchPlan)), 0, 4)]; }
     const wchar_t* kBenchBones[] = {L"pelvis", L"spine_01", L"spine_03", L"neck_01", L"head", L"clavicle_l", L"upperarm_l",
         L"lowerarm_l", L"hand_l", L"clavicle_r", L"upperarm_r", L"lowerarm_r", L"hand_r", L"thigh_l", L"calf_l", L"foot_l",
-        L"ball_l", L"thigh_r", L"calf_r", L"foot_r", L"ball_r"};
+        L"ball_l", L"thigh_r", L"calf_r", L"foot_r", L"ball_r", L"bone_thigh_shake_l", L"bone_thigh_shake_r",
+        L"bone_hip_l", L"bone_hip_r", L"bone_breast_l", L"bone_breast_r"};
     struct
     {
         bool on = false;
@@ -2921,6 +2932,23 @@ namespace
             c.p<FName>(STR("InSocketName")) = b;
             c.run(mesh);
             B.seen.push_back(c.p<V3>(STR("ReturnValue")));
+            if (ik_lower(b.ToString()).find(L"bone_") == std::wstring::npos) continue;
+            // the soft parts of a body turn in their place: how a point 15 cm along one lies as seen from the bone it's on
+            auto where = [&](const FName& bone)
+            {
+                Call t(G.socket_transform);
+                t.p<FName>(STR("InSocketName")) = bone;
+                t.p<uint8_t>(STR("TransformSpace")) = 2;
+                t.run(mesh);
+                return t.p<XForm>(STR("ReturnValue"));
+            };
+            Call up(G.parent_bone);
+            up.p<FName>(STR("BoneName")) = b;
+            up.run(mesh);
+            const XForm it = where(b), on = where(up.p<FName>(STR("ReturnValue")));
+            using namespace hold;
+            V v = turn(mul(inverse(unit({on.qx, on.qy, on.qz, on.qw})), unit({it.qx, it.qy, it.qz, it.qw})), {15, 0, 0});
+            B.seen.back() = V3{v[0], v[1], v[2]};
         }
         if (CFG(BenchCam) != 0 && C.state != State::Idle)
         {
@@ -3179,7 +3207,7 @@ namespace
         f.st = stamina_of(f.pc);
         settings_for(f.ch);
         g_max_wall_z = CFG(MaxWallNormalZ) >= 0 ? CFG(MaxWallNormalZ) : wall_limit(f.cmc);
-        read_input(f);
+        read_input(f, dt);
         bench_tune(dt);
         bench_input(f, dt);
         film_input(f, dt);

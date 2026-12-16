@@ -333,6 +333,9 @@ ClothGravity:cape_u = 60000
 # The front of the skirt trembled against her legs, even hanging still
 ClothCalm:skirt_f = 40
 ClothGravity:skirt_f = 10000
+[Roxy]
+# Tight clothes: what moves there is the body itself (thighs, hips, chest), and pulled like cloth it jiggled
+ClothGravity = 0
 )";
 
 struct SettingLine { std::string who; int option; std::string piece; double value; };   // who, piece: lower case; empty: all
@@ -437,7 +440,9 @@ auto settings_apply() -> std::string
 auto setting_of_piece(const char* name, const std::string& bone) -> double
 {
     const int i = option_of(name);
-    double v = setting(name);
+    // The soft parts of the body itself (Roxy's thighs) are done with the same physics. They aren't cloth: pulled like a cape
+    // they wobble about as the leg turns.
+    double v = bone.find("shake") != std::string::npos ? 0 : setting(name);
     settings_lines([&](const SettingLine& l) { if (l.option == i && !l.piece.empty() && bone.find(l.piece) != std::string::npos) v = l.value; });
     return v;
 }
