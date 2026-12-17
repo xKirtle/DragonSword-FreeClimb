@@ -3427,10 +3427,22 @@ class FreeClimbNative : public CppUserModBase
         ModAuthors = STR("FreeClimb");
     }
 
+    // The climb state the mod keeps between frames, cleared when a map loads and when the mod is reloaded.
+    static auto forget_climb() -> void
+    {
+        C.state = State::Idle;
+        C.character = nullptr;
+        R.character = nullptr, R.climb_state = 0;
+        K = IKState{};
+        H = HoldState{};
+    }
+
     ~FreeClimbNative() override
     {
         for (auto id : m_callbacks) Hook::UnregisterCallback(id);
         if (g_state_detour) g_state_detour->unHook();
+        // A hot reload (Ctrl+R) keeps this DLL loaded (see start_mod), so the next copy of the mod starts from these globals
+        forget_climb();
     }
 
     auto on_unreal_init() -> void override
@@ -3464,13 +3476,7 @@ class FreeClimbNative : public CppUserModBase
                     },
                     {false, true, STR("FreeClimb"), STR("MeshIK")}));
         m_callbacks.push_back(Hook::RegisterLoadMapPreCallback(
-                [](auto&, UEngine*, FWorldContext&, FURL, UPendingNetGame*, FString&) {
-                    C.state = State::Idle;
-                    C.character = nullptr;
-                    R.character = nullptr, R.climb_state = 0;
-                    K = IKState{};
-                    H = HoldState{};
-                },
+                [](auto&, UEngine*, FWorldContext&, FURL, UPendingNetGame*, FString&) { forget_climb(); },
                 {false, true, STR("FreeClimb"), STR("LoadMap")}));
     }
 
@@ -3514,6 +3520,14 @@ extern "C"
 {
     FREECLIMB_API CppUserModBase* start_mod()
     {
+        // Keep this DLL loaded until the game exits. UnregisterCallback only marks a callback invalid: UE4SS deletes it
+        // later (its garbage collector, or the next registration on the same hook, e.g. by the reloaded mod), and
+        // deleting it calls std::function code that lives in this DLL. If a hot reload had freed the DLL by then, that
+        // call jumps into unmapped memory and the game crashes (UE4SS v4.0.0, crash in FCallbackIterationDataCommonImpl).
+        // Pinned, a reload gets this same module back, and the code stays valid for as long as UE4SS holds callbacks.
+        HMODULE self{};
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           reinterpret_cast<LPCWSTR>(&start_mod), &self);
         return new FreeClimbNative();
     }
 
