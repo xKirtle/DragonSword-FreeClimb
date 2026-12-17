@@ -81,11 +81,17 @@ auto hold_look(UObject* self, const V3& from, double ms, double radius) -> void
     if (!H.rock)
         H.rock = std::make_unique<hold::Rock>([](const hold::V& a, const hold::V& b, hold::V& p, hold::V& n) {
             V3 point, normal;
-            if (!quick_trace(H.self, to_ue(a), to_ue(b), point, normal)) return false;
+            if (sight_on())
+            {
+                Hit h = sight(H.self, to_ue(a), to_ue(b));
+                if (!h.hit) return false;
+                point = h.point, normal = h.distance < 0.01 ? V3{} : h.normal;
+            }
+            else if (!quick_trace(H.self, to_ue(a), to_ue(b), point, normal)) return false;
             p = to_solver(point), n = to_solver(normal);
             return true;
         });
-    if (H.since > 5) H.rock->clear();                       // things may have been loaded or opened since
+    if (H.since > 5) H.rock->clear(), S.drawn.clear();                       // things may have been loaded or opened since
     H.since = 0;
     double t0 = now_ms();
     while (!H.rock->look(to_solver(from), radius, 50) && now_ms() - t0 < ms) {}
@@ -131,8 +137,13 @@ auto hold_start(Frame& f, const V3& normal) -> bool
 // Stand here: on the floor under this spot, and clear of the wall
 auto hold_stand(Frame& f, V3 spot, double down, const char* why) -> bool
 {
-    V3 from = spot + kUp * 10;
-    Hit floor = trace(f.ch, from, from - kUp * (down + 10));
+    // (what's drawn may lie inside the simple shape the character walks on: then from above that)
+    Hit floor;
+    for (double up : {10.0, 50.0, 100.0})
+    {
+        floor = trace(f.ch, spot + kUp * up, spot - kUp * down);
+        if (!floor.hit || floor.distance > 0.01) break;
+    }
     if (!floor_ok(floor)) return false;
     V3 to{spot.x, spot.y, floor.point.z + f.half_height + 2.5}, out = flat(C.normal);
     Hit wall = trace(f.ch, to, to - out * (f.radius + 4));
@@ -148,9 +159,16 @@ auto hold_stand(Frame& f, V3 spot, double down, const char* why) -> bool
 // Off the wall: not with the capsule still in it
 auto hold_drop(Frame& f, const V3& push, const char* why) -> void
 {
+    // (several times: the simple shape that stops the character may reach further out than what's drawn and was climbed)
     V3 out = flat(C.normal);
-    Hit wall = trace(f.ch, f.loc, f.loc - out * (f.radius + 4));
-    if (wall.hit) move_to(f.ch, f.loc + out * (f.radius + 4 - wall.distance), false);
+    for (int i = 0; i < 5; ++i)
+    {
+        Hit wall = trace(f.ch, f.loc, f.loc - out * (f.radius + 4));
+        if (!wall.hit) break;
+        f.loc = f.loc + out * (f.radius + 4 - wall.distance);
+        move_to(f.ch, f.loc, false);
+        if (wall.distance > 0.01) break;
+    }
     let_go(f, push, why);
 }
 
@@ -314,6 +332,7 @@ auto options() -> std::vector<Option>&
         v.push_back({"HoldClimbing", &setting("HoldClimbing"), 1, 0, 1, "Mode", "1 = hands and feet stay on their holds, 0 = the older climbing (v0.61). Counts from the next time you grab a wall"});
         hold::Params normal;
         for (auto& s : hold::SETTINGS) v.push_back({s.name, &(g_hold.*s.value), normal.*s.value, s.min, s.max, s.group, s.help});
+        v.push_back({"ClimbInvisible", &setting("ClimbInvisible"), 0, 0, 1, "Wall", "0 = climb only what can be seen, 1 = also invisible walls and the rough outlines around objects, as before v0.85"});
         v.push_back({"ClothGravity", &setting("ClothGravity"), 30000, 0, 100000, "Cloth", "How strongly capes and coats hang down while climbing. 0 = leave cloth as the game has it"});
         v.push_back({"ClothAway", &setting("ClothAway"), 0.5, 0, 2, "Cloth", "How far from the wall they hang. 0 = straight down, 0.5 = 27 degrees off"});
         v.push_back({"ClothTrail", &setting("ClothTrail"), 1, 0, 1, "Cloth", "1 = cloth lags behind when an arm or leg swings, 0 = it swings round with it"});

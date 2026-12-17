@@ -1,0 +1,10 @@
+# Future improvements
+
+Ideas that are not being worked on yet. What has been tried and found is in [FINDINGS.md](FINDINGS.md).
+
+- **Stand up onto a ledge in the middle of a wall.** Where a ledge is deep enough, climb onto it as onto the top (hands in, lean
+  over, one leg up, stand), then go on up the wall behind it. Today the climber crouches there with the hands on the ledge and the
+  feet just below it. Needs: how deep the ledge is, and how to carry on from standing on it.
+- **Going nearly sideways along a ledge** is slow and jerky, and so is a stick that keeps changing direction there
+  (`native/test/run.sh ledge "" - 0 0.8`, and with a seed as the fifth argument for a random stick).
+- **The first leg over the top** still opens wide to the side; only the second was changed in v0.85.

@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-16): **v0.84**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-17): **v0.85**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello, Dana and Roxy (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
@@ -32,7 +32,7 @@ Lute, Cerese and Othello); the other characters only offline.
 | `FreeClimb/Scripts/main.lua` | UE4SS Lua part: the settings table, debug keys, F11 test bench trigger |
 | `native/dllmain.cpp` | The C++ UE4SS mod: climbing, stamina hook, animation and IK driving, test bench |
 | `native/solver.h`, `rock.h`, `climb_pose.h`, `hold_mode.h` | Hold-based climbing (section 11) |
-| `native/test/` | Offline tests of it, no game needed: `run.sh pose`, `run.sh round`, `run.sh jump`, `run.sh rock` |
+| `native/test/` | Offline tests of it, no game needed: `run.sh pose`, `round`, `jump`, `rock`, `top` (the body over a ledge), `step` (the legs over a ledge), `ledge` (past ledges in mid-wall) |
 | `prototype/` | The browser prototype it was ported from (section 10) |
 | `native/CMakeLists.txt` | Builds `main.dll` against a RE-UE4SS checkout (v4.0.0, 30afe5ff) |
 | `tools/install.ps1` | Copies the Lua script, `main.dll`, the animation pak and the limb tables into the game |
@@ -500,7 +500,7 @@ gives Free Climb's frames by name: `cdb -z UEMinidump.dmp -y <build dir> -c ".ec
 **Release**
 - ~~Decide what climbing does with attacks and dodges~~ They don't happen on the wall (the user, v0.83).
 - The running sound still played while climbing (the user, v0.83). Should be gone with v0.84; not confirmed by ear yet.
-- Invisible walls (BlockingVolume is WorldStatic) and things that shouldn't be climbable.
+- ~~Invisible walls~~ Not climbed since v0.85 (`sight.h`). Things that shouldn't be climbable, though drawn: still open.
 - Use the game's key bindings instead of the fixed X / B.
 - Install without `-DebugKeys`, and package a release zip like the other mods. Check first that the pak may be shared:
   it holds retargeted Mixamo animations (only `HoldClimbing = 0` uses them).
@@ -772,4 +772,53 @@ pose hides the animation.
 - **A crash while loading (2026-12-16 20:30), not Free Climb:** again in UE4SS's Lua side on a loading thread, no Free Climb frame in the trace. Of the
   mods that were on, only Auto Clear registers a hook itself.
 - Open: hanging still beside a corner, the body can go on trembling (a few cm, 1 stop in 15 in `run.sh stop`; v0.82 too). No hand or foot moves.
+- **Onto a ledge as one move of the whole body (v0.85).** The user: the legs were fine but torso, hips and head stayed static. Hips and chest were even
+  faded to level during the move. They now work along with the steps, the back bends and the eyes go over the edge. Then the user saw what those
+  measurements left out: the first foot stepped up while the hips were still below the ledge, up to 0.65 of a leg above them, next to the head. The cause was
+  a hand still holding the wall below the edge: that arm, straight, kept the body down. Now: the low hand comes up onto the edge, the arms press
+  the body up, the *lower* foot steps up around the edge (`stepUp`) once the hips are there, the hands let go as it arrives, the other foot follows. The move
+  takes 1.6 s instead of 1.35. Over 200 climbs (`run.sh step`): foot above the hips 0.33 -> 0.07 of a leg on average, worst 0.65 -> 0.22; legs turning
+  over 20 degrees in a frame 166 -> 7 times; jolts over 15 g gone for nearly everyone. The foot first came down on top of the hand, knee against the arm (the
+  user, in the prototype): both were aimed a shoulder's width out. It now lands outside that hand, at least 0.34 of a leg from any hand that holds (it was
+  0.07), the hand comes in a little if it's far out, and the body ends up about 0.3 of a leg to that side. While arms or legs hold the body back it no longer gathers speed (it shot up as the hands
+  let go). Knees go by the ledge and not by the rock's slope, which tips over on the way. Hands still flick at times as they let go.
+- **Leaning over the top ledge (v0.85).** The user: it looked as if the climber avoided bending the back, and the hands stayed on the edge. Now the hands go 0.28 of a leg
+  in from the edge one after the other, the chest drops over them (leaning up to about 65 degrees, the back rounded by up to 45) and the foot steps up beside them. 1.8 s.
+- **Climbing past a ledge in fewer, bigger moves (v0.85).** The user: a foot came up right under the hands when a hand should have gone up first. Measured with
+  `test/ledge_test.cpp` (five starts, all characters): foot landings within half a leg of a hand 4 (hundreds before), foot steps under 0.55 of a leg 711 (was 2753), every climb
+  finishes (204 of 210 before). What did it: near an edge steps may be 1.4 arms (was 1.2); a foot waits for a step of at least 0.6 of a leg; if it would land less than
+  0.6 of a leg below the lower hand, a hand that can goes first; a foot keeps half a leg from the hands, further out to its side if need be. Tried and worse: always the
+  hand first (climbs get stuck), a foot waiting for both hands (jolts), feet reaching over the lip early (more crouching).
+- **Hands going back down at a ledge (v0.85).** A hand the body had come up close to counted as badly placed and was put lower. It now stays until it can go up,
+  and standing still a hand that reached high just hangs on. (Letting go of the stick every half second: 590 times down, now about 15, not counting the hands that go in over the top.)
+- **The second leg over the top (v0.85).** The user's clip: it came up splayed flat to the side. It came over while the hips were still low, and its knee was always aimed
+  forward and up, which for a foot behind the body means into the rock, so it swung out. Now it leaves the wall early and trails while the body stands up on the first leg, and the
+  knee bends the way a knee does (down when the foot is behind, forward under the hips). Thigh straight sideways: 0.96 of the way before, 0.60 now. Its foot goes well
+  around the edge and never further behind than the leg is long: otherwise it jumps from one side of the edge to the other, or drags the hips back.
+- **Folding double past a ledge (v0.85).** The hips hung out over the lip while the chest bowed in to the wall further back. Now the hips come in with the chest. Trunk to thigh under
+  45 degrees: 1.8 s a climb (3.9 before), the trunk leaning over 60 degrees: never (1.7 s). Only holding the trunk upright doesn't work: the hands can't reach.
+- **What a step gains, at a lip.** The walk along the rock can stall at an edge and count one place many times, so the same hold "gained" 8 or 64 cm from frame to frame.
+  It is now never more than the distance the limb moves.
+- **A hand coming down beside the feet, climbing diagonally past a ledge (v0.85).** Seen in the preview: a leg folded double, its foot up by the hands. It was the
+  hand that had come down, 50 cm and more. The walk along the rock (`Wall::walk`) took the sharp lip of a ledge for the angle where a floor meets a wall, turned outward and went
+  back down the face, so "further up" for a hand that had to move was below it. Now it tells the two apart (is there a wall in the way?) and goes on around the lip; and from the
+  top of a ledge "up" is in toward the wall behind, from under one it's out. Climbing diagonally (`run.sh ledge "" - 0 0.5`), 210 climbs: a foot within 0.35 of a leg of a hand
+  0.9 s a climb before, never now; frames over 8 g 2135 before, 33 now; all on top. Nearly sideways along ledges (0.8) is still rough. Only ever tested straight up before.
+- **Feet a leg and a half apart at a ledge (v0.85).** A foot crowded by the hands looked for room out to its own side first, then lower. Now lower first: feet over a
+  leg apart sideways 0.39 s a climb before, 0.01 now, and less folding at the hips too. The knees still point out to the sides, as everywhere on a wall.
+- **Tapping the stick: a foot going up and down on the spot.** With the stick let go, a foot stepped back down to its resting place; pressed again, up. Tapped every
+  quarter second, 167 of 210 climbs past ledges got to the top in two minutes, with 10,000 foot steps downward. Now a foot that can stay where it is, stays (as a hand
+  already did): 210 of 210, 4 steps downward, folded under 45 degrees 0.9 s a climb (10.9 before). (`run.sh ledge "" - 0.25`)
+- **A foot landing just under the hips (v0.85).** A new place for a foot is never one that leaves the leg folded under 0.45 of its length (it was 0.3). Past ledges: landings
+  with the leg under 0.35, 110 before, 18 now; a standing leg under 0.4, 0.43 s a climb before, 0.22 now. At 0.55 the climbing got jerky and a few climbs stalled.
+  Still there: crouched on a ledge with the hands on it and the feet just below. The user's idea for that: stand up onto a ledge that has room, as at the top. Not done.
+  `run.sh ledge` can now also drive the stick at random (5th argument, a seed): nearly sideways and random input are still rough at ledges.
+- **An even slope taken for a ledge (v0.85).** At 45 degrees the prototype went over the top again and again: all of the slope counts as ground to stand on.
+  A ledge now has to be flatter than the rock below it. In the game it hardly mattered, as slopes up to 51 degrees are walked.
+- **Invisible walls (v0.85, `sight.h`, `ClimbInvisible`).** Two things: collision that isn't drawn at all (the box `BlockingVolume` in `DungeonGate_BP_C`, which is a
+  hidden static mesh), and simple collision shapes that span gaps in what's drawn (temple ruins, houses, bridges, tents, fences: about one wall hit in ten). Lines for the rock now
+  meet the detailed shape (`bTraceComplex`), pass through what isn't drawn, and need something solid there too. A file `sight.go` in the mod folder lists
+  in `UE4SS.log` what is refused around the character, or around a point written in it (`x y z`). At the graveyard: 44 of 234 hits refused; at a plain cliff 0 of 341.
+  The character is still *stopped* by the simple shapes. Not tried: standing or dropping next to one that reaches far out.
+- **Don't list all components from Lua.** `FindAllOf` over every component crashed the game (2026-12-17 21:46).
 - A `settings.txt` from an older version keeps that version's normal values, as it has them all written out: delete it to get the new ones.

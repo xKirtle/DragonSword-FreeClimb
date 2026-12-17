@@ -56,6 +56,7 @@ while you climb. Delete the file to go back to the normal values.
 | `LegStretch` | 0.93 | how straight a leg gets as it pushes the body up, before that foot moves on |
 | `HipsFromWall` | 0.55 | how far the hips stay from the wall, in leg lengths |
 | `SteepestClimbable` | 130 | degrees from level ground; 90 is vertical, more is an overhang |
+| `ClimbInvisible` | 0 | 1 also climbs invisible walls and the rough outlines around objects, as before v0.85 |
 | `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
 | `ClothGravity` | 30000 | how strongly capes and coats hang down while climbing; 0 leaves them as the game has them |
 | `ClothCalm` | 0 | how quickly swinging cloth settles; 5 is calmer, 20 hardly swings |
@@ -72,16 +73,14 @@ file. Cloth settings can also be for part of the cloth, by a word in the names o
 Everything not listed there stays as it is for everyone. `UE4SS.log` says which name to use (`settings for [Cerese]`)
 when you switch to a character. A few characters have such tweaks built in; your own lines go before those.
 
-[CHARACTERS.md](CHARACTERS.md) lists which characters have been checked in game, and what is left to do.
+[CHARACTERS.md](CHARACTERS.md) lists which characters have been checked in game, and what is left to do. [FUTURE.md](FUTURE.md) lists ideas for later.
 
 ## Known gaps
 
 - Cloth isn't right on every character yet: capes and skirts can swing too much or clip through the body.
   [CHARACTERS.md](CHARACTERS.md) tracks who has been checked.
 - The running sound still plays while climbing.
-- In some places you can climb thin air. The collision of some of the game's objects doesn't seem to match how they look,
-  as they were never meant to be climbed.
-- Ledges still jolt some characters.
+- Invisible walls can't be climbed any more, but they still stop you: their collision is the game's own.
 
 ## Build
 
@@ -104,7 +103,7 @@ Needs the game on Steam with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0
 ## For developers
 
 - `FreeClimb/`: the mod's Lua script.
-- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump`, `steps` or `rock`).
+- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump`, `steps`, `top`, `step`, `ledge` or `rock`).
 - `prototype/`: the climbing in a browser page, with sliders, slopes, ledges and corners. Serve the folder with
   `python -m http.server --directory prototype` and open it.
 - `tools/`: install script, animation pipeline, in-game test bench, and scenarios for recording (`tools/film`).

@@ -64,7 +64,7 @@
 <script src="solver.js"></script>
 <script>
 'use strict';
-const { Climber, SETTINGS, defaults, vec: { add, sub, mul, dot, norm, len, clamp, mix } } = Climb;
+const { Climber, SETTINGS, defaults, vec: { add, sub, mul, dot, norm, len, clamp, mix, cross } } = Climb;
 const $ = (id) => document.getElementById(id), KEY = 'freeclimb-proto-2';
 const P = defaults();
 let who = 'Othello';
@@ -215,7 +215,9 @@ function bodyParts(J) {
     if (hand) { push([[b.root, 0.105 * A], [b.mid, 0.075 * A]], rgb(c, 0.82)); push([[b.mid, 0.075 * A], [b.end, 0.055 * A]], rgb(c, 1)); push([[b.end, 0.055 * A], [b.tip, 0.04 * A]], rgb(c, 1.25)); }
     else { push([[b.root, 0.092 * G], [b.mid, 0.065 * G]], rgb(c, 0.82)); push([[b.mid, 0.062 * G], [b.end, 0.04 * G]], rgb(c, 1)); push([[b.end, 0.042 * G], [b.tip, 0.03 * G]], rgb(c, 1.25)); }
   });
-  const waist = add(mul(add(J.pelvis, J.chest), 0.5), [0, 0, 0.03 * G]);
+  // the small of the back: where a rounded back (over a ledge) bends, as the game's spine does
+  const behind = norm(cross(sub(J.hips[1], J.hips[0]), sub(J.chest, J.pelvis)));
+  const waist = add(mul(add(J.pelvis, J.chest), 0.5), mul(behind, 0.03 * G + 0.5 * r.torso * Math.tan((J.curl || 0) / 2) * 0.8));
   push([[J.hips[0], 0.085 * G], [J.hips[1], 0.085 * G], [waist, r.hip * 0.95]], rgb(BODY, 0.72));
   push([[waist, r.hip * 0.95], [J.shoulders[0], 0.1 * A], [J.shoulders[1], 0.1 * A], [J.chest, 0.2 * A]], rgb(BODY, 0.95));
   const hr = Math.min(13, r.hipHeight * 0.16), hd = add(J.head, mul(norm(sub(J.head, J.chest)), hr * 0.5));     // heads are about 26 cm tall on every grown character

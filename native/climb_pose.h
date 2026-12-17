@@ -113,6 +113,7 @@ namespace hold
         struct Arm { V root, mid, end, tip, n; } limbs[4];   // as in the solver's pose; n: the rock's normal at the hand or foot
         V pelvis, chest, hips[2], girdle[2];
         V up, look;                                          // the body's up; where the face points
+        double curl = 0;                                     // how far the back is rounded (rad): the chest bows further than the hips
     };
     struct Bones { V pos[POSED]; Quat rot[POSED]; };
 
@@ -124,8 +125,11 @@ namespace hold
 
         // ---- trunk: the pelvis from the line through the hips, the chest from the line through the shoulders, the spine between
         V hip0 = mid(S.at(THIGH, 0), S.at(THIGH, 1)), sh0 = mid(S.at(UPPERARM, 0), S.at(UPPERARM, 1)), trunk0 = sub(sh0, hip0), trunk = sub(B.chest, B.pelvis);
-        Quat P = align(sub(S.at(THIGH, 1), S.at(THIGH, 0)), trunk0, sub(B.hips[1], B.hips[0]), trunk);
-        Quat C = align(sub(S.at(UPPERARM, 1), S.at(UPPERARM, 0)), trunk0, sub(B.girdle[1], B.girdle[0]), trunk);
+        // (a rounded back: the chest is bowed further forward than the line from the hips to the shoulders, the pelvis less)
+        auto bowed = [&](const V& across, double by) { return turn(about(norm(across), by), trunk); };
+        const V across_hips = sub(B.hips[1], B.hips[0]), across_chest = sub(B.girdle[1], B.girdle[0]);
+        Quat P = align(sub(S.at(THIGH, 1), S.at(THIGH, 0)), trunk0, across_hips, bowed(across_hips, -0.5 * B.curl));
+        Quat C = align(sub(S.at(UPPERARM, 1), S.at(UPPERARM, 0)), trunk0, across_chest, bowed(across_chest, 0.5 * B.curl));
         V pelvis = add(mid(B.hips[0], B.hips[1]), turn(P, sub(S.pos[PELVIS], hip0)));
         set(PELVIS, pelvis, P);
         Quat D[3] = {slerp(P, C, 1.0 / 3), slerp(P, C, 2.0 / 3), C};
@@ -163,7 +167,8 @@ namespace hold
                 V u0 = sub(p0(low), p0(up)), f0 = sub(p0(tip), p0(low)), h0 = cross(norm(u0), norm(f0));
                 V z = turn(S.rot[id(up)], {0, 0, 1});                           // straight in the rest pose: the bone's own hinge axis
                 if (len(h0) < 0.03 || dot(h0, z) < 0) h0 = z;
-                V dir = norm(sub(L.end, root)), pole = sub(L.mid, L.root);
+                V dir = norm(sub(L.end, root)), own = norm(sub(L.end, L.root)), pole = sub(L.mid, L.root);
+                pole = norm(sub(pole, mul(own, dot(pole, own))));               // off its own line first: a nearly straight limb would flip over a shoulder a little off
                 pole = norm(sub(pole, mul(dir, dot(pole, dir))));
                 Bend b = twoBone(root, L.end, len(u0), len(f0), pole);
                 V h = cross(pole, dir);
@@ -253,6 +258,7 @@ namespace hold
             b.s.limbs[l] = {w(q.root), el, end, tip, n};
             b.planted[l] = q.planted;
         }
+        b.s.curl = p.curl;
         b.s.up = norm(add(norm(sub(b.s.chest, b.s.pelvis)), UP));
         b.s.look = norm(c.dirW({0.75 * p.look[0], 0.55 * p.look[1] - 0.1, -1}));
         b.n = c.F.n, b.carrier = c.carrier();

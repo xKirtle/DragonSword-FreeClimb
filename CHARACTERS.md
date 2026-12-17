@@ -1,6 +1,8 @@
 # Characters
 
-How far each character has been checked. Last change: v0.84.
+How far each character has been checked. Last change: v0.85.
+
+Still to add: the characters that came with game update 1.2. The move onto a ledge is new in v0.85 and was only looked at with Othello.
 
 Climbing itself is worked out from each character's own arm and leg lengths, so it should suit everyone without tweaks: in
 the offline tests all 40 climb walls, slopes and overhangs, go round corners and get over every ledge. Cloth is different.

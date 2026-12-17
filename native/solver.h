@@ -40,7 +40,7 @@ namespace hold
     };
     inline const Setting SETTINGS[] = {
         {"Speed", &Params::speed, 0.3, 2, "Rhythm", "Leg lengths climbed per second"},
-        {"Stride", &Params::stride, 0.5, 2.4, "Rhythm", "How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves. Edges and corners keep it to 1.2"},
+        {"Stride", &Params::stride, 0.5, 2.4, "Rhythm", "How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves. Edges and corners keep it to 1.4"},
         {"HandFollowsFoot", &Params::handDelay, 0, 0.6, "Rhythm", "How long after the foot lifts the hand goes, as a share of a step. 0 = together"},
         {"ReachDuration", &Params::airTime, 0.35, 0.95, "Rhythm", "Share of a step the limb is in the air. Lower = snappier, with a pause on the hold"},
         {"Surge", &Params::surge, 0, 1, "Body", "0 = glides at constant speed, 1 = only rises when a limb pushes or pulls"},
@@ -139,9 +139,17 @@ namespace hold
                 V q = onto(add(p, mul(t, h)));
                 if (len(sub(q, p)) < 0.35 * h)   // the angle where a floor meets a wall: on up the wall
                 {
-                    p = onto(add(p, add(mul(n, 1.5 * h), mul(t, 0.6 * h))));
-                    V b = at(p).n;
-                    t = norm(sub(n, mul(b, dot(n, b))));
+                    V in = onto(add(p, add(mul(n, 1.5 * h), mul(t, 0.6 * h))));
+                    V b = at(in).n;
+                    double way = 1;
+                    if (dot(b, t) > -0.1)   // no wall in the way: it's a sharp edge the rock turns away at (the lip of a ledge). On around it, not back
+                    {
+                        V over = onto(add(p, sub(mul(t, 1.5 * h), mul(n, 0.6 * h))));
+                        V c = at(over).n;
+                        if (len(sub(over, p)) > 0.35 * h && dot(c, t) > 0.1) in = over, b = c, way = -1;
+                    }
+                    p = in;
+                    t = norm(mul(sub(n, mul(b, dot(n, b))), way));
                     n = b;
                     path.push_back({p, n});
                     continue;
@@ -233,6 +241,7 @@ namespace hold
         V pelvis, chest, head;
         V hips[2], girdle[2];   // thigh joints; shoulders before they slide toward a reach
         double look[2]{};
+        double curl = 0;        // the back rounded (rad)
     };
 
     class Climber
@@ -251,13 +260,14 @@ namespace hold
         double time = 0, strain = 0, pull = 0, lead[2]{}, throttle = 1;
         struct Top
         {
-            double t = 0, T = 1.35;
-            V fwd, stand, from, pelvis, chest;
+            double t = 0, T = 1.8;
+            V fwd, stand, mid, from, pelvis, chest;
             int first = FL;
             Place spots[4];
             bool gone[4]{};
             Spring hips[3], lean;
             double off = 0, let = 0;
+            Spring aside, tilt, turn, curl, lookX, lookY;   // the body working along with the legs
         };
         bool topping = false;           // climbing over the top
         Top top;
@@ -460,7 +470,7 @@ namespace hold
         // long reaches on open rock, careful ones at an edge or a corner
         double careful(double v, double edge) const { return mix(v, std::min(v, edge), tight); }
         double stretch(double up) const { return P.armStretch * std::max(0.0, up) * (1 - tight); }
-        double strideNow() const { return careful(P.stride, 1.2) * A; }
+        double strideNow() const { return careful(P.stride, 1.4) * A; }
         double stepTime() const { return strideNow() / (2 * speedNow()); }     // a hand and a foot per step, two steps a cycle
 
         // ---- choosing the next hold for limb l, climbing in direction dir (or settling: dir null)
@@ -499,15 +509,19 @@ namespace hold
             // too far, the furthest that can be reached.
             int g = dir && std::abs(dir[0]) > std::abs(dir[1]) ? 0 : 1;
             double sgn = dir ? sign(dir[g]) : sign(p[g]) != 0 ? sign(p[g]) : 1;
-            auto axis = [&](int i, double v) { return dirW(i ? V{0, v, 0} : V{v, 0, 0}); };
+            // (up from the top of a ledge is in, to the wall behind it, and from under one it's out, whichever way the body leans)
+            auto axis = [&](int i, double v, const V& from) {
+                V t = dirW(i ? V{0, v, 0} : V{v, 0, 0}), in = {-F.n[0], 0, -F.n[2]};
+                return i && len(in) > 0.3 ? add(t, mul(norm(in), 2 * v * dot(wall->at(from).n, dirW({0, 1, 0})))) : t;
+            };
             V start = foot(), q0 = toLocal(start);
             double e[2] = {p[0] - q0[0], p[1] - q0[1]};
-            Place row = wall->walk(start, axis(1 - g, sign(e[1 - g]) != 0 ? sign(e[1 - g]) : 1), std::abs(e[1 - g])).back();
+            Place row = wall->walk(start, axis(1 - g, sign(e[1 - g]) != 0 ? sign(e[1 - g]) : 1, start), std::abs(e[1 - g])).back();
             int i0 = static_cast<int>(std::floor((e[g] * sgn) / 4 + 0.5)), more = static_cast<int>(std::floor(A / 4 + 0.5));
-            std::vector<Place> forth = wall->walk(row.p, axis(g, sgn), std::max(0, i0 + more) * 4), behind;
+            std::vector<Place> forth = wall->walk(row.p, axis(g, sgn, row.p), std::max(0, i0 + more) * 4), behind;
             auto place = [&](int i) -> const Place& {
                 if (i >= 0) return forth[std::min<size_t>(i, forth.size() - 1)];
-                if (behind.empty()) behind = wall->walk(row.p, axis(g, -sgn), (std::max(0, -i0) + more) * 4);
+                if (behind.empty()) behind = wall->walk(row.p, axis(g, -sgn, row.p), (std::max(0, -i0) + more) * 4);
                 return behind[std::min<size_t>(-i, behind.size() - 1)];
             };
             double limit = std::cos((P.steepest + 12) * RAD);
@@ -516,7 +530,8 @@ namespace hold
             V joint = toWorld({body[0] + s * (isHand(l) ? rig.shoulder : rig.hip), body[1] + (at ? (*at)[1] : isHand(l) ? rig.torso : 0), at ? (*at)[2] : out / 0.8});
             auto reach = [&](const Hold& h) { return len(sub(add(h.w, h.off), joint)); };
             double nearest = (isHand(l) ? mix(0.3, 0.1, ramp(0.2, 0.5, pull / A)) : 0.3) * full;
-            auto ok = [&](const Hold& h) { double r = reach(h); return h.n[1] > limit && r < 0.95 * most && r > nearest && s * (h.l[0] - o[0]) > 0 && wall->known(h.w); };
+            auto fresh = [&](const Hold& h) { return isHand(l) || h.id == limbs[l].hold.id || reach(h) > 0.45 * full; };   // a new place for a foot: not with the leg folded up
+            auto ok = [&](const Hold& h) { double r = reach(h); return fresh(h) && h.n[1] > limit && r < 0.95 * most && r > nearest && s * (h.l[0] - o[0]) > 0 && wall->known(h.w); };
             auto clash = [&](const V& w) {
                 for (auto& m : limbs) if (m.id != l && len(sub((m.swinging ? m.swing.goal : m.hold).w, w)) < 6) return true;
                 return false;
@@ -551,6 +566,27 @@ namespace hold
                 for (int k = 1; k * 4 <= 0.45 * A; k++)
                     if (place(i0 + i + k).n[1] > 0.9) { Hold h = holdAt(l, place(i0 + i + k + 1)); if (ok(h)) hold = h; break; }
             }
+            // a foot keeps clear of the hands (at a ledge they'd share the edge): lower, or else further out to its own side
+            // (lower first: out to the side first, the feet ended up a leg and a half apart)
+            auto crowded = [&](const V& w) {
+                for (int h : {HL, HR}) if (len(sub((limbs[h].swinging ? limbs[h].swing.goal : limbs[h].hold).w, w)) < 0.5 * G) return true;
+                return false;
+            };
+            if (!isHand(l) && P.holds < 0.5 && crowded(hold.w))
+            {
+                bool found = false;
+                for (const V& way : {V{0, -1, 0}, V{s, 0, 0}})
+                {
+                    for (auto& q : wall->walk(hold.w, dirW(way), 0.7 * G))
+                    {
+                        Hold h = holdAt(l, q);
+                        if (crowded(q.p) || !ok(h)) continue;
+                        hold = h, found = true;
+                        break;
+                    }
+                    if (found) break;
+                }
+            }
             // ground once gained isn't given up: if the limb is already further along than that, it stays
             auto along = [&](const V& w) {
                 double best = 1e9;
@@ -559,7 +595,12 @@ namespace hold
                 return at;
             };
             int had = dir ? along(cur.w) : 0, got = dir ? along(hold.w) : 0;
-            if (dir && ok(cur) && got <= had) hold = cur, got = had;
+            // (a hand also when the body has come up close to it: it goes on up from there, not down again)
+            auto holds = [&](const Hold& h) { double r = reach(h); return ok(h) || (isHand(l) && h.n[1] > limit && r < 0.95 * full * (1 + P.armStretch) && r > 0.05 * full && s * (h.l[0] - o[0]) > 0 && wall->known(h.w)); };
+            bool back = isHand(l) && dir && dir[1] > 0.3 && hold.w[1] < cur.w[1] - 3 && dot(sub(cur.w, hold.w), F.n) < 0.15 * A;     // lower, and not further in on a ledge either
+            if (dir && ((ok(cur) && got <= had) || (back && holds(cur)))) hold = cur, got = had;
+            if (!dir && isHand(l) && holds(cur) && hold.w[1] < cur.w[1]) hold = cur;
+            if (!dir && !isHand(l) && ok(cur) && hold.w[1] < cur.w[1]) hold = cur;        // nor does a foot step back down: tapping the stick, it went up and down on the spot      // and standing still, a hand that reached high just hangs on
             if (P.holds >= 0.5 && hold.id != cur.id)
             {
                 Hold best;
@@ -581,7 +622,8 @@ namespace hold
             // how much further this gets the limb, and how far short it falls of where it would like to be
             double aside = dir ? std::abs((hold.l[0] - cur.l[0]) * -dir[1] + (hold.l[1] - cur.l[1]) * dir[0]) : 0;
             if (dir) ahead[l] = dot(place(i0).n, F.n) < 0.85;                          // an edge where it's heading
-            gain[l] = hold.id == cur.id ? 0 : std::max((got - had) * 4.0, aside);
+            // (at a lip the way along the rock can stall and count the same place many times over: never more than it really moves)
+            gain[l] = hold.id == cur.id ? 0 : std::max(std::min((got - had) * 4.0, 1.2 * len(sub(hold.w, cur.w))), aside);
             shortBy[l] = std::max(0.0, -got * 4.0);
             return hold;
         }
@@ -671,12 +713,33 @@ namespace hold
                 auto free = [&](int l) { return !limbs[l].swinging && !limbs[l ^ 1].swinging; };   // never both hands, or both feet, off
                 // a step that gains next to nothing isn't worth taking: the body pulls up first (below), then the limb goes once
                 rest = swinging ? 0 : rest + dt;
+                auto under = [&] { double y = 1e9; for (int h : {HL, HR}) y = std::min(y, (limbs[h].swinging ? limbs[h].swing.goal : limbs[h].hold).w[1]); return y; };   // the lower hand
                 auto worth = [&](int l) {
                     if (rest > 0.5 || P.holds >= 0.5) return true;
-                    pickHold(l, dir, air);
+                    const Hold to = pickHold(l, dir, air);
+                    // up past a ledge: one big step with a foot, not a few small ones, and never higher than a hand
+                    if (!isHand(l) && edge && dir[1] > 0.3 && (len(sub(to.w, limbs[l].hold.w)) < 0.6 * G || to.w[1] > under())) return false;
                     return gain[l] > P.minStep * A * ramp(0.2, 0.7, std::abs(dir[1]));
                 };
-                if (!pair.footGone && free(pair.foot) && worth(pair.foot)) startSwing(pair.foot, dir, air), pair.footGone = true;
+                // near a ledge: rather than bring a foot up close under the hands, a hand that can goes up first
+                bool after = false;
+                if (edge && dir[1] > 0.3 && P.holds < 0.5 && !pair.footGone && free(pair.foot))
+                {
+                    if (under() - pickHold(pair.foot, dir, air).w[1] < 0.6 * G)
+                    {
+                        int low = limbs[HL].hold.w[1] < limbs[HR].hold.w[1] ? HL : HR;
+                        if (!pair.handGone && free(HL))
+                            for (int h : {low, low ^ 1})
+                            {
+                                pickHold(h, dir, air);
+                                if (gain[h] < P.minStep * A) continue;
+                                pair.hand = h, last[0] = h, after = true;
+                                startSwing(h, dir, air), pair.handGone = true;
+                                break;
+                            }
+                    }
+                }
+                if (!after && !pair.footGone && free(pair.foot) && worth(pair.foot)) startSwing(pair.foot, dir, air), pair.footGone = true;
                 if (!pair.handGone && clock >= B.handDelay && free(pair.hand) && worth(pair.hand)) startSwing(pair.hand, dir, air), pair.handGone = true;
                 if (clock >= 1 && !limbs[pair.hand].swinging && !limbs[pair.foot].swinging)
                 {
@@ -782,6 +845,7 @@ namespace hold
                 for (double q : {0.2, 0.35, 0.5, 0.65, 0.8}) over = std::max(over, (2 - wall->dist(lerp(w.from.w, to, q))) / std::sin(PI * q) - P.bumps * 0.5);
                 w.over = w.over < 0 ? clamp(over, 0, A) : mix(w.over, clamp(over, 0, A), decay(12, dt));
                 p = add(p, mul(F.n, w.over * std::sin(PI * e)));
+                if (w.fixed) p = stepUp(m.id);
                 double far = std::min(1.0, len(sub(to, w.from.w)) / strideNow());
                 V here = toLocal(p);
                 double off = std::sin(PI * std::pow(clamp(w.t, 0, 1), 0.8)) * P.lift * (isHand(m.id) ? A : G * 0.75) * (0.35 + 0.65 * far);
@@ -802,7 +866,7 @@ namespace hold
             V axis = norm(sub(end, root));
             auto flat = [&](const V& v) { return norm(sub(v, mul(axis, dot(v, axis)))); };
             V q = flat(sub(b.mid, root)), was = m.has_bend ? flat(dirL(m.bend)) : q, to = q;
-            double most = 13 * dt, a = std::acos(clamp(dot(was, q), -1, 1));
+            double most = (topping && !isHand(m.id) ? 5 : 13) * dt, a = std::acos(clamp(dot(was, q), -1, 1));
             if (a > most && len(was) > 0.5)
             {
                 V side = sub(q, mul(was, dot(q, was)));
@@ -834,26 +898,62 @@ namespace hold
             };
             bool found = fits();
             for (int i = 0; i < 4 && !found; i++) rim = add(ground(0.1 * G, 0).p, {0, 2, 0}), found = fits();
-            if (!found) return;
+            if (!found || (stand.n[1] < F.n[1] + 0.1 && F.n[1] < 0.85)) return;     // a ledge is flatter than the rock below it: not just further up an even slope
             V body = toWorld(pose.pelvis);
             for (int l : {HL, HR}) if (stand.p[1] - L[l].hold.w[1] > 0.7 * A) return;       // one hand may still hold the edge itself, but not the wall below
             if (stand.p[1] - body[1] > 0.55 * G || len(sub(stand.p, body)) > 1.0 * G) return;   // close enough to step up to
             for (double f : {0.22, 0.55}) for (double h : {0.5, 1.0, 1.5}) if (wall->dist(add(ground(f * G, 0).p, {0, h * G, 0})) < 0.35 * G) return;   // headroom, and room to walk off: a narrow ledge is climbed past
-            int first = L[FL].hold.w[1] > L[FR].hold.w[1] ? FL : FR;
+            // the higher foot pushes, the lower one comes up first
+            auto foothold = [&](int l) { return L[l].swinging ? L[l].swing.goal.w[1] : L[l].hold.w[1]; };
+            int first = foothold(FL) < foothold(FR) ? FL : FR;
             V hips = toWorld(pose.pelvis), back = sub(toWorld(pose.chest), hips);
-            auto spot = [&](int l, double f) { return ground(f * G, sideOf(l) * std::max(rig.hip * 1.15, rig.shoulder * (f < 0.2 ? 0.9 : 0.7))); };
+            // the first foot comes down outside the hand on its side, with room for the knee beside the arm; the other foot closes up to it
+            const int near_ = first == FL ? HL : HR;
+            auto outward = [&](const V& p) { return sideOf(first) * dot(sub(p, rim), side); };
+            const double apart = std::max({rig.hip * 2.3, rig.shoulder * 1.6, 0.44 * G}), usual = std::max(rig.hip * 1.15, rig.shoulder * 0.9);
             top = Top{};
             top.fwd = fwd, top.stand = stand.p, top.first = first;
-            top.spots[first] = spot(first, 0.1);
-            top.spots[first ^ 1] = spot(first ^ 1, 0.32);
+            // the hands go further in, to lean on: the weight can't come forward over hands that stay on the edge
+            for (int l : {HL, HR}) top.spots[l] = ground(0.28 * G, sideOf(l) * rig.shoulder * (l == near_ ? 0.85 : 1.15));
+            double x = std::max(usual, outward(top.spots[near_].p) + 0.26 * G);
+            auto level = [&](const Place& g) { return g.n[1] > 0.63 && std::abs(g.p[1] - stand.p[1]) < 0.25 * G && wall->known(g.p); };
+            while (x > usual && !level(ground(0.06 * G, sideOf(first) * x))) x = std::max(usual, x - 0.05 * G);    // as far as the ledge goes
+            top.spots[first] = ground(0.06 * G, sideOf(first) * x);
+            top.spots[first ^ 1] = ground(0.32 * G, sideOf(first) * (x - apart));
+            top.mid = mul(add(top.spots[FL].p, top.spots[FR].p), 0.5);
             top.from = top.pelvis = hips;
             top.chest = add(hips, back);
             for (int i = 0; i < 3; i++) top.hips[i].x = hips[i], top.hips[i].v = has_hip ? hipV[i] : 0;
             top.lean.x = std::atan2(dot(back, fwd), back[1]);
+            top.lookX.x = pose.look[0], top.lookY.x = pose.look[1];
             topping = true;
             has_pair = false;
             lead[0] = lead[1] = pull = 0;
             fix = V{};
+        }
+        // A foot's way onto the ledge: up in front of the rock first, then in over the edge and down onto it
+        V stepUp(int l)
+        {
+            const Swing& w = limbs[l].swing;
+            const V &a = w.from.w, &b = w.goal.w, &f = top.fwd;
+            // (the second foot hangs behind for longer, then goes well around the edge: cutting across it, it would jump)
+            const bool second = !isHand(l) && l != top.first;
+            const double from = second ? 0.45 : 0.3;
+            double t = clamp(w.t, 0, 1), rise = ease(t / 0.75), in = ease((t - from) / (1 - from)), here = dot(sub(a, b), f);
+            double out = std::min(0.0, -(second ? 0.6 : 0.36) * G - here) * std::sin(PI * std::min(1.0, t / 0.9));      // under an overhang: out around the edge
+            V p = add(add(a, mul(sub(V{b[0], a[1], b[2]}, a), in)), mul(f, out));
+            p[1] = mix(a[1], b[1], rise) + (second ? 0.2 : 0.05) * G * std::sin(PI * ramp(0.35, 1, t));
+            // and wide, so that the leg has room under the hips
+            double wide = isHand(l) ? 0 : l == top.first ? 0.36 : 0.1;
+            p = add(p, mul(cross(top.fwd, UP), sideOf(l) * wide * G * std::sin(PI * ramp(0.1, 1, t))));
+            if (!isHand(l))
+            {
+                // the body goes up meanwhile: the foot comes along, no further behind than the leg is long
+                const V root = toWorld(pose.limbs[l].root), leg = sub(add(p, lerp(w.from.off, w.goal.off, ease(w.t))), root);
+                const double D = len(leg), most = 0.9 * G;
+                if (D > most) p = add(p, mul(leg, most / D - 1));
+            }
+            return p;
         }
         void stepTop(double dt)
         {
@@ -866,21 +966,30 @@ namespace hold
                 while (i + 2 < list.size() && t > ks[i + 1].first) i++;
                 return mix(ks[i].second, ks[i + 1].second, clamp((t - ks[i].first) / (ks[i + 1].first - ks[i].first), 0, 1));
             };
-            double along = key({{0, 0}, {0.34, 0.45}, {0.68, 0.95}, {0.9, 1}}), high = key({{0, K.from[1]}, {0.32, level + 0.46 * G}, {0.66, level + 0.68 * G}, {1, level + 0.93 * G}});
-            V feet = done || t > 0.75 ? mul(add(limbs[FL].hold.w, limbs[FR].hold.w), 0.5) : K.stand;
-            V want{mix(K.from[0], feet[0], along), high, mix(K.from[2], feet[2], along)}, hips;
-            // no further than the legs that still stand can follow
-            for (int it = 0; it < 4; it++) for (int l : {FL, FR})
+            double along = key({{0, 0}, {0.3, 0.36}, {0.6, 0.85}, {0.9, 1}}), high = key({{0, K.from[1]}, {0.24, level + 0.36 * G}, {0.66, level + 0.8 * G}, {1, level + 0.93 * G}});
+            const V& feet = K.mid;
+            // It works along with the legs: the weight goes over the foot that stands, the hip of the one that steps comes up and
+            // forward, the chest tips and turns the other way, and the eyes go over the edge, to the foothold, then ahead
+            auto lifted = [&](int l) { return limbs[l].swinging ? std::sin(PI * clamp(limbs[l].swing.t, 0, 1)) : 0.0; };
+            double stepping = sideOf(K.first) * (lifted(K.first) - lifted(K.first ^ 1)), busy = 1 - ramp(0.75, 1.05, t);
+            double aside = K.aside.to(-0.13 * G * stepping, 9, dt, 1);
+            K.tilt.to(stepping * busy, 11, dt, 1), K.turn.to(stepping * busy, 9, dt, 1);
+            K.curl.to(key({{0, 0}, {0.3, 0.6}, {0.6, 0.8}, {1, 0}}), 10, dt, 1);
+            K.lookX.to(0.5 * stepping, 9, dt, 1), K.lookY.to(key({{0, 0.5}, {0.2, 0.3}, {0.42, -0.9}, {0.62, -0.7}, {0.95, 0.15}}), 9, dt, 1);
+            V right = cross(K.fwd, UP), want = add(V{mix(K.from[0], feet[0], along), high, mix(K.from[2], feet[2], along)}, mul(right, aside)), hips;
+            // no further than the legs that still stand and the arms that still hold can follow
+            for (int it = 0; it < 4; it++) for (int l = 0; l < 4; l++)
             {
-                if (limbs[l].swinging) continue;
-                V d = sub(want, add(limbs[l].hold.w, limbs[l].hold.off));
-                double D = len(d), most = 0.85 * G;
+                if (limbs[l].swinging || (isHand(l) && K.let > 0)) continue;
+                V root = isHand(l) ? dirW(sub(pose.limbs[l].root, pose.pelvis)) : V{}, d = sub(add(want, root), add(limbs[l].hold.w, limbs[l].hold.off));
+                double D = len(d), most = isHand(l) ? 0.97 * A : 0.96 * G;
                 if (D > most) want = add(want, mul(d, most / D - 1));
             }
             for (int i = 0; i < 3; i++) hips[i] = K.hips[i].to(want[i], 13, dt, 0.95);
-            double lean = K.lean.to(key({{0, K.lean.x}, {0.34, 0.75}, {0.68, 0.6}, {1, 0.04}}), 11, dt, 1);
+            double lean = K.lean.to(key({{0, K.lean.x}, {0.22, 1.05}, {0.4, 1.2}, {0.6, 1.1}, {0.75, 0.85}, {1, 0.04}}), 11, dt, 1);
             K.pelvis = hips;
-            K.chest = add(hips, add(mul(UP, rig.torso * std::cos(lean)), mul(K.fwd, rig.torso * std::sin(lean))));
+            double bow = -0.16 * K.tilt.x;                       // and the chest leans over the foot that stands
+            K.chest = add(hips, mul(add(add(mul(UP, std::cos(lean)), mul(K.fwd, std::sin(lean))), mul(right, bow)), rig.torso / std::hypot(1.0, bow)));
             auto step = [&](int l, double at, double dur) {
                 Limb& m = limbs[l];
                 if (K.gone[l] || t < at || m.swinging) return;
@@ -889,14 +998,19 @@ namespace hold
                 m.swing.from = m.hold, m.swing.goal = holdAt(l, K.spots[l]), m.swing.to = m.swing.goal.w, m.swing.dur = dur * K.T, m.swing.fixed = true;
                 m.swinging = true;
             };
+            // the hands first, the lower one leading: from down on the wall it can't press the body up
+            int low = limbs[HL].hold.w[1] < limbs[HR].hold.w[1] ? HL : HR;
+            if (!K.gone[HL] && !K.gone[HR]) step(low, 0, 0.15);
+            for (int l : {HL, HR}) if (!limbs[l ^ 1].swinging) step(l, 0, 0.15);
             int other = K.first ^ 1;
             const LimbPose& b = pose.limbs[other];
-            bool taut = len(sub(b.end, b.root)) > 0.9 * G && limbs[K.first].swinging && limbs[K.first].swing.t > 0.45;
-            step(K.first, 0.02, 0.28);
-            if (!limbs[K.first].swinging || taut) step(other, taut ? 0 : 0.32, 0.34);
+            bool taut = len(sub(b.end, b.root)) > 0.9 * G && limbs[K.first].swinging && limbs[K.first].swing.t > 0.7;
+            step(K.first, hips[1] > level - 0.04 * G ? 0.27 : 0.34, 0.28);   // not before the hips are up there: the leg would fold flat
+            if (!limbs[K.first].swinging || taut) step(other, taut ? 0 : 0.4, 0.45);
             double arm = 0;
             for (int l : {HL, HR}) arm = std::max(arm, len(sub(pose.limbs[l].end, pose.limbs[l].root)) / A);
-            if (K.let == 0 && (t > 0.64 || (t > 0.35 && arm > 0.95))) K.let = t;     // the hands come off, as soon as the arms are straight
+            bool passing = limbs[other].swinging && K.gone[other] && limbs[other].swing.t > 0.3;       // and before the other foot comes by
+            if (K.let == 0 && (t > 0.7 || passing || (t > 0.35 && K.gone[K.first] && (!limbs[K.first].swinging || limbs[K.first].swing.t > 0.6) && arm > 0.93))) K.let = t;     // the hands come off, as soon as the arms are straight
             K.off = K.let > 0 ? ramp(K.let, K.let + 0.34, t) : 0;
             moveLimbs(dt, nullptr);
             for (auto& m : limbs) m.load = m.swinging ? 0 : 1;
@@ -931,9 +1045,11 @@ namespace hold
             auto room = [&](double x, double y, double z, double d) { return (clear({x, y, z}) + clear({x - d, y, z}) + clear({x + d, y, z}) + clear({x, y - d, z}) + clear({x, y + d, z})) / 5; };
             double tucked = 1 - ramp(0.25, 0.6, (Q[1] - fm[1]) / G);
             auto miss = [&](double want, double have) { return clamp(want - have, -0.4 * G, 0.4 * G); };
-            double pz = s.pz.to(s.pz.x + miss(G * (B.hipsOut + 0.14 * tucked + B.sag * (2 - L[FL].load - L[FR].load)), room(Q[0] + px, Q[1], s.pz.x, 0.25 * G)), w * 0.8, dt);
+            double pz = s.pz.to(s.pz.x + miss(G * (B.hipsOut + 0.14 * tucked - 0.1 * tight + B.sag * (2 - L[FL].load - L[FR].load)), room(Q[0] + px, Q[1], s.pz.x, 0.25 * G)), w * 0.8, dt);
             double cz = s.cz.to(s.cz.x + miss(A * B.chestOut, room(Q[0] + cx, Q[1] + r.torso, s.cz.x, 0.3 * A)), w * 0.8, dt);
 
+            // past a ledge the wall is further back: rather than the chest bowing in to it alone, the hips come along, as far as there's room
+            pz -= 0.7 * std::max(0.0, pz - cz - 0.3 * r.torso) * ramp(0.1 * G, 0.35 * G, clear({Q[0] + px, Q[1], pz}));
             V pelvis{Q[0] + px, Q[1], pz};
             double dzT = clamp(cz - pz, -0.85 * r.torso, 0.85 * r.torso), up = std::sqrt(std::max(1.0, r.torso * r.torso - dzT * dzT));
             V chest{pelvis[0] + (cx - px) * 0.5 + std::sin(lean) * up, pelvis[1] + std::cos(lean) * up, pz + dzT};
@@ -942,6 +1058,7 @@ namespace hold
             auto girdle = [](const V& c, double half, double roll, double yaw, double s) { return V{c[0] + s * half * std::cos(roll) * std::cos(yaw), c[1] + s * half * std::sin(roll), c[2] - s * half * std::sin(yaw)}; };
             Top* K = topping ? &top : nullptr;
             double calm = K ? 1 - ramp(0, 0.4, K->t) : 1, rollC = (chestRoll - lean * 0.7) * calm, rollP = (hipRoll - lean * 0.35) * calm, yawC = chestYaw * calm, yawP = hipYaw * calm;
+            if (K) rollP += 0.24 * K->tilt.x, rollC -= 0.2 * K->tilt.x, yawP += 0.26 * K->turn.x, yawC -= 0.3 * K->turn.x;
             V ends[4];
             for (int l = 0; l < 4; l++) ends[l] = add(L[l].pos, L[l].off);
             if (K)
@@ -993,7 +1110,12 @@ namespace hold
             pelvis = add(p0, fix), chest = add(c0, fix);
             const V p1 = pelvis;
             within(0.985, 0.2, 0.15, true);
-            if (K) { V d = dirW(sub(pelvis, p1)); for (int i = 0; i < 3; i++) K->hips[i].x += d[i]; }
+            if (K)      // held back by its arms and legs, the body doesn't gather speed either: let go, it would shoot up
+            {
+                V d = dirW(sub(pelvis, p1));
+                double l = len(d), v = l > 1e-6 ? std::min(0.0, (K->hips[0].v * d[0] + K->hips[1].v * d[1] + K->hips[2].v * d[2]) / l) : 0;
+                for (int i = 0; i < 3; i++) K->hips[i].x += d[i], K->hips[i].v -= l > 1e-6 ? v * d[i] / l : 0;
+            }
             strain = mix(strain, worst, decay(20, dt));
             double take = K ? 0 : decay(5, dt);                                        // the body's place takes the correction over
             for (int n = 0; n < 2; n++) Q[n] += fix[n] * take, fix[n] -= fix[n] * take;
@@ -1031,9 +1153,19 @@ namespace hold
                 else
                 {
                     // knees point into the wall and open outward until they clear it
-                    auto knee = [&](double a) { return twoBone(root, end, r.thigh, r.shin, {s * std::sin(a), 0.55 * std::cos(a), -0.8 * std::cos(a)}); };
+                    // (over the top: by the ledge, not by the rock's slope, which tips over on the way)
+                    const bool second = K && l != K->first;
+                    V across = K ? dirL(cross(K->fwd, UP)) : V{1, 0, 0}, ahead = K ? dirL(add(mul(K->fwd, 0.8), mul(UP, 0.55))) : V{0, 0.55, -0.8};
+                    if (second)
+                    {
+                        // the way a knee bends: forward under the hips, down when the foot is behind, up when it's in front
+                        V leg = norm(dirW(sub(end, root)));
+                        ahead = dirL(add(mul(K->fwd, -leg[1]), mul(UP, dot(leg, K->fwd))));
+                    }
+                    auto knee = [&](double a) { return twoBone(root, end, r.thigh, r.shin, add(mul(across, s * std::sin(a)), mul(ahead, std::cos(a)))); };
                     double a = P.kneeSplay * RAD;
-                    const double most = 1.75;
+                    if (K) a = mix(a, std::max(a, second ? 0.2 : 0.8), 1 - ramp(0.35, 0.6, len(sub(end, root)) / G));   // folded on the edge, the knee opens to the side, not up to the shoulder
+                    const double most = second ? 1 : 1.75;
                     while (a < most && !(clear(knee(a).mid) > 0.09 * G)) a += 0.03;
                     m.splay += (a - m.splay) * decay(a > m.splay ? 22 : 8, dt);
                     double use = m.splay;
@@ -1050,7 +1182,8 @@ namespace hold
             double lx = this->s.lookX.to(clamp(look[0] / A, -1, 1), w * 0.8, dt), ly = this->s.lookY.to(clamp(look[1] / A, -1, 1), w * 0.8, dt);
             V upDir = norm(sub(chest, pelvis));
             J.pelvis = pelvis, J.chest = chest;
-            J.look[0] = lx, J.look[1] = ly;
+            J.look[0] = K ? K->lookX.x : lx, J.look[1] = K ? K->lookY.x : ly;
+            J.curl = K ? K->curl.x : 0;
             J.head = add(chest, add(mul(upDir, r.neck * 1.05), {lx * 0.14 * A, ly * 0.05 * A, 0.04 * A}));
             J.hips[0] = R[2], J.hips[1] = R[3], J.girdle[0] = R[0], J.girdle[1] = R[1];
             return J;

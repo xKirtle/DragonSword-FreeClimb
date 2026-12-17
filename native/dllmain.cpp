@@ -41,6 +41,7 @@
 #include <Unreal/FAssetData.hpp>
 #include <Unreal/SoftObjectPtr.hpp>
 #include <Unreal/Property/FStructProperty.hpp>
+#include <Unreal/Property/FBoolProperty.hpp>
 #include <mutex>
 #include <unordered_map>
 #include <polyhook2/Detour/x64Detour.hpp>
@@ -55,6 +56,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -69,7 +71,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.84"
+#define FREECLIMB_VERSION "0.85"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -107,6 +109,7 @@ namespace
         {"DiagRollRate", 6},       // how fast it rolls (1/s)
         {"DiagRollSign", 1},       // flips the roll direction (engine convention check)
         {"RegrabDelay", 0.5},      // s after letting go before grabbing again
+        {"ClimbInvisible", 0},     // 1: also climb what isn't drawn (sight.h); in settings.txt
         {"UphillLimit", 0.35},     // a slope where the game cuts uphill walking speed to this or less is climbable
         {"StaminaMode", 1},        // 0 free, 1 climbing costs stamina (the game's CLIMB rows, see state_hook)
         // The server charges climbing from CharacterStaminaData.xml (CLIMB 8/s, CLIMB_STAND 0, CLIMB_JUMP 16 once);
@@ -501,6 +504,11 @@ namespace
         }
         return h;
     }
+
+    auto narrow(const std::wstring& w) -> std::string;
+    #include "sight.h"
+    bool g_sight_go = false, g_sight_there = false;
+    V3 g_sight_from;
 
     auto location(UObject* actor) -> V3
     {
@@ -1722,16 +1730,16 @@ namespace
         double reach = f.radius + CFG(ReachDistance);
         Hit h;
         // Standing on a slope too steep to walk up, and pushing uphill: climb the slope itself.
-        Hit under = mode == MOVE_Walking ? trace(f.ch, f.loc, f.loc - kUp * (f.half_height + 30)) : Hit{};
+        Hit under = mode == MOVE_Walking ? see(f.ch, f.loc, f.loc - kUp * (f.half_height + 30)) : Hit{};
         if (wall_ok(under) && dot(f.wish, -flat(under.normal)) >= 0.6)
         {
-            h = trace(f.ch, f.loc, f.loc - under.normal * (f.radius + f.half_height));
+            h = see(f.ch, f.loc, f.loc - under.normal * (f.radius + f.half_height));
             if (!wall_ok(h)) h = Hit{};
         }
         if (!h.hit)
         {
             V3 chest = f.loc + kUp * (f.half_height * 0.3);
-            Hit w = trace(f.ch, chest, chest + f.wish * reach);
+            Hit w = see(f.ch, chest, chest + f.wish * reach);
             if (!wall_ok(w) || dot(f.wish, -flat(w.normal)) < 0.6)
             {
                 C.hold = 0;
@@ -1742,14 +1750,14 @@ namespace
             double rise = f.half_height * 0.6, nz = std::clamp(w.normal.z, 0.0, 0.95);
             double lean = std::min(250.0, rise * nz / std::sqrt(1 - nz * nz));
             V3 head = f.loc + kUp * (f.half_height * 0.9);
-            if (!wall_ok(trace(f.ch, head, head - flat(w.normal) * (reach + lean + 10))))
+            if (!wall_ok(see(f.ch, head, head - flat(w.normal) * (reach + lean + 10))))
             {
                 C.hold = 0;
                 return;
             }
             // The climb follows the wall from the capsule centre along its normal: it must be there too, or the
             // climb would end on the next frame (a ledge's top edge, a thin post).
-            h = trace(f.ch, f.loc, f.loc - w.normal * (f.radius + f.half_height));
+            h = see(f.ch, f.loc, f.loc - w.normal * (f.radius + f.half_height));
             if (!wall_ok(h))
             {
                 C.hold = 0;
@@ -2812,6 +2820,14 @@ namespace
             DeleteFileW(go.c_str());
             CFG(BenchGo) = 1;
         }
+        if (std::wstring look = mod_dir() + L"\\sight.go"; FILE* fh = _wfopen(look.c_str(), L"r"))
+        {
+            g_sight_from = V3{};
+            g_sight_there = fscanf(fh, "%lf %lf %lf", &g_sight_from.x, &g_sight_from.y, &g_sight_from.z) == 3;     // from there, or (empty) around the character
+            fclose(fh);
+            DeleteFileW(look.c_str());
+            g_sight_go = true;
+        }
     }
 
     auto bench_stop(const char* why) -> void
@@ -2826,6 +2842,7 @@ namespace
     auto film_walk(Frame& f) -> void;
     auto bench_input(Frame& f, double dt) -> void
     {
+        if (std::exchange(g_sight_go, false)) sight_survey(f.ch, g_sight_there ? g_sight_from : location(f.ch));
         if (CFG(BenchGo) != 0 && !B.on)
         {
             CFG(BenchGo) = 0;
