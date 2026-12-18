@@ -1784,6 +1784,14 @@ namespace
             }
             if (!wall_ok(w) || dot(f.wish, -flat(w.normal)) < 0.6)
             {
+                // And an overhang is nearest at the head: jumped at, the head meets it while the chest is still out of
+                // reach (135 degrees: 70 cm further there), and the character bounced off. Only rock that leans over.
+                at_z = f.half_height * 0.9;
+                V3 high = f.loc + kUp * at_z;
+                if (Hit t = see(f.ch, high, high + f.wish * reach); wall_ok(t) && t.normal.z < -0.2 && dot(f.wish, -flat(t.normal)) >= 0.6) w = t;
+            }
+            if (!wall_ok(w) || dot(f.wish, -flat(w.normal)) < 0.6)
+            {
                 no("at the chest", w);
                 C.hold = 0;
                 return;

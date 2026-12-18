@@ -568,6 +568,10 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     - An empty file `sight.go` in the mod's folder lists the components the climbing refuses nearby and writes
       `rock_profile.txt`: a cut through the rock in front of the character, every 5 cm, seen and simple. Climbing, it
       looks into the wall; on foot, the way last pushed. Scenes 4 and 5 of the prototype are built from two such cuts.
+  - *An overhang jumped at wasn't grabbed.* At 132 to 139 degrees the rock was 32 cm from the head, 86 to 115 cm from
+    the chest and further from the feet: past the reach of 81 at both heights looked at, so the head hit it and she
+    bounced off (from the base it worked). The grab now also looks at head height, and takes that only where the
+    rock leans over (normal z under -0.2), so not a lintel or a beam. Seen working in game.
   - *A face whose collision stands 58 cm in front of the drawn stone* (same structure, 18 Dec 2026): seen 94 cm,
     simple 36 cm at all three heights. The drawn wall is out of reach and the capsule can't get nearer. Left
     unclimbable on purpose: better not to climb than to hold on to something invisible. A middle way if it comes up
