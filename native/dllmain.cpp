@@ -111,6 +111,8 @@ namespace
         {"DiagRoll", 0},           // degrees the body rolls toward a diagonal (0: blend gaits instead)
         {"DiagRollRate", 6},       // how fast it rolls (1/s)
         {"DiagRollSign", 1},       // flips the roll direction (engine convention check)
+        {"StandQuiet", 1},         // 1: stop the game's landing animation after the move over the top (2: whatever it plays then)
+        {"StandQuietBlend", 0.1},  // s it blends out over
         {"RegrabDelay", 0.5},      // s after letting go before grabbing again
         {"ClimbInvisible", 0},     // 1: also climb what isn't drawn (sight.h); in settings.txt
         {"UphillLimit", 0.35},     // a slope where the game cuts uphill walking speed to this or less is climbable
@@ -661,6 +663,8 @@ namespace
     std::unique_ptr<PLH::x64Detour> g_state_detour;
     uint64_t g_state_tramp = 0;
     std::string g_state_status = "not hooked";
+
+    double g_stood = 0;   // s left in which the game's landing animation is stopped: the mod has just stood the character up
 
     struct StateSwap
     {
@@ -3060,6 +3064,49 @@ namespace
         if (name != Q.played) Q.played = name, log("the game's animation while climbing: " + (name.empty() ? std::string("none") : std::string(name.begin(), name.end())));
     }
 
+    // What the game plays in the second and a half after a climb (debug): a landing, when the mod has put the character down?
+    struct { double left = 0; bool was = false; std::wstring played; } AF;
+    auto after_tick(Frame& f, double dt) -> void
+    {
+        bool climbing = C.state != State::Idle;
+        if (AF.was && !climbing) AF.left = 1.5, AF.played = L"?";
+        AF.was = climbing;
+        if (climbing) g_stood = 0;
+        bool quiet = g_stood > 0 && CFG(StandQuiet) != 0;
+        g_stood -= dt;
+        if (climbing || !G.active_montage.f || (!quiet && (AF.left <= 0 || CFG(Debug) == 0))) return;
+        AF.left -= dt;
+        UObject* ai = anim_instance(f.ch);
+        if (!ai) return;
+        Call c(G.active_montage);
+        c.run(ai);
+        UObject* m = c.p<UObject*>(STR("ReturnValue"));
+        std::wstring name = m ? m->GetName() : L"none";
+        if (m)
+        {   // a montage made on the spot has no name of its own: the first animation in it
+            struct Arr { uint8_t* data; int32_t num, max; };
+            int o = offset_ci(m->GetClassPrivate(), STR("SlotAnimTracks"));
+            if (o >= 0)
+                if (Arr tracks = at<Arr>(m, o); tracks.data && tracks.num > 0)
+                    if (Arr segs = *reinterpret_cast<Arr*>(tracks.data + 8); segs.data && segs.num > 0)
+                        if (UObject* seq = *reinterpret_cast<UObject**>(segs.data)) name += L" (" + seq->GetName() + L")";
+        }
+        if (quiet && m && m != A.montage && (CFG(StandQuiet) >= 2 || name.find(L"jump_end") != std::wstring::npos))
+        {   // the game takes the climb for a fall, and this for its landing
+            Call stop(G.montage_stop);
+            stop.p<float>(STR("InBlendOutTime")) = static_cast<float>(CFG(StandQuietBlend));
+            stop.p<UObject*>(STR("Montage")) = m;
+            stop.run(ai);
+            g_stood = 0;
+            if (CFG(Debug) != 0) log("after the climb: stopped the game's landing, " + narrow(name));
+        }
+        if (name == AF.played) return;
+        AF.played = name;
+        char buf[60];
+        snprintf(buf, sizeof buf, "after the climb, %.2f s: the game plays ", 1.5 - AF.left);
+        log(buf + narrow(name));
+    }
+
 #include "cloth.h"
 #include "film.h"
 
@@ -3329,6 +3376,7 @@ namespace
         }
         R.character = f.ch;
         quiet_climb(f);
+        after_tick(f, dt);
         sheathe(f, dt);
         cloth_tick(f, dt);
         still_tick(f);

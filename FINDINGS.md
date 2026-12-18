@@ -765,6 +765,13 @@ pose hides the animation.
     overhang it is as before.
   - `run.sh jump`, all characters, at 1.5 times the old length (it is 1.3 now): no bone turns 45 degrees or more in a frame on flat walls, 2 cases at corners
     (the old jump at this length: 597). 14 of 360 jumps round a corner still put a knee 2 to 8 cm into it for a few frames.
+  - **A landing after the move over the top.** Stood up on top, the character crouched as if it had landed, with the splash of a
+    landing. While the mod climbs, the movement mode is None and the game takes that for a fall (it keeps asking for the state
+    FALLING, "game asked 17" in the log). Back in Walking, it ends the fall with its landing: a montage made on the spot from
+    `DS_ch_<name>_General_jump_end_ani_Composite`, one frame later, about a second long. Going through the game's own wall-climb
+    mode (Custom, 9) on the way to Walking changed nothing. Now that montage is stopped as it starts, in the 0.4 s after the mod
+    has stood the character up (`StandQuiet`; 2 stops whatever starts then, `StandQuietBlend` is the blend out). With `Debug` the
+    log says what the game plays in the 1.5 s after any climb ("after the climb, ...").
   - **A jump that would go on over the top** (the walk along the rock that finds the landing place reaches level ground). It used to
     land with the climber put down just under the edge. Put down there, its hands are laid well in on the level rock and the body is
     pulled flat against the wall: hips 5 cm from the rock, elbows inside it. Sometimes it then took 3 seconds to begin the move over

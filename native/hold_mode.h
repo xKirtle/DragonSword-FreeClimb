@@ -156,6 +156,7 @@ auto hold_stand(Frame& f, V3 spot, double down, const char* why) -> bool
     set_mode(f.cmc, MOVE_Walking);
     at<V3>(f.cmc, G.cmc_velocity) = V3{};
     end_climb(f, why);
+    g_stood = 0.4;
     return true;
 }
 
