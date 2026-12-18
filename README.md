@@ -26,7 +26,7 @@ To uninstall, delete the `FreeClimb` folder in `DS\Binaries\Win64\ue4ss\Mods` an
   body follows from there. Every move is worked out from the rock in front of the character.
 - **Fits each character.** Steps and posture are measured in the character's own arm and leg lengths.
 - **Slopes, overhangs, ledges and corners.** From slopes just too steep to walk, through vertical walls, to overhangs
-  of up to 130 degrees from level ground, and over the top onto level ground.
+  of up to 140 degrees from level ground, and over the top onto level ground.
 - **Uses the game's stamina.** Climbing costs what the game itself lists for climbing: nothing while hanging still.
 - **Adjustable while you play.** Speed, stride, posture and more in a text file that's re-read when you save it.
 
