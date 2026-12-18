@@ -545,6 +545,11 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     height for 2 to 4 s (the prototype shows it too: scene 5). Open. Tried and dropped: a jump of her own when stuck
     (never fires in the prototype at 1 s, slows the climb at 0.6 s), and feet preferring ledge tops (the hands are on
     the top the feet would want).
+  - *Two faults of the pose, seen in the prototype on those scenes.* Going over the top the chest leans up to 69
+    degrees forward, tuned on upright walls; coming up a slope the hips are low over the ground and the face went
+    into it. The lean now gives way until chest and head are clear. And a knee is aimed up and into the wall: with a
+    foot on a lip straight in front of the hip the thigh pointed up along the chest. A thigh now keeps 60 degrees from
+    the chest, the knee opening to the side (thigh past that limit: 14.3% of leg time to 1.5% on the two courses).
   - Tools from this: with Debug on the log says why a grab or the move over the top was refused, and a file
     `sight.go` in the mod's folder also writes `rock_profile.txt`, a cut through the rock in front of a climbing
     character, as the climbing sees it and as the game's simple shapes have it. Scenes 4 and 5 of the prototype are

@@ -721,7 +721,12 @@
         const d = sub(add(want, root), add(L[l].hold.w, L[l].hold.off)), D = len(d), most = isHand(l) ? 0.97 * this.A : 0.96 * G;
         if (D > most) for (let i = 0; i < 3; i++) want[i] += d[i] * (most / D - 1);
       }
-      const hips = [0, 1, 2].map((i) => K.hips[i].to(want[i], 13, dt, 0.95)), lean = K.lean.to(key([[0, K.lean.x], [0.22, 1.05], [0.4, 1.2], [0.6, 1.1], [0.75, 0.85], [1, 0.04]]), 11, dt, 1), bow = -0.16 * K.tilt.x;   // and the chest leans over the foot that stands
+      const hips = [0, 1, 2].map((i) => K.hips[i].to(want[i], 13, dt, 0.95)), bow = -0.16 * K.tilt.x;   // and the chest leans over the foot that stands
+      // the chest and the head keep off the ground: coming up a slope the hips are low over it, and the same lean put the face on it
+      const T = this.rig.torso, room = (a) => { const d = add(mul(UP, Math.cos(a)), mul(K.fwd, Math.sin(a))); return Math.min(this.wall.dist(add(hips, mul(d, T))) - 0.35 * T, this.wall.dist(add(hips, mul(d, 1.35 * T))) - 0.3 * T); };
+      let most = key([[0, K.lean.x], [0.22, 1.05], [0.4, 1.2], [0.6, 1.1], [0.75, 0.85], [1, 0.04]]);
+      for (let i = 0; i < 15 && most > 0 && room(most) < 0; i++) most = Math.max(0, most - 0.08);
+      const lean = K.lean.to(most, 11, dt, 1);
       K.pelvis = hips; K.chest = add(hips, mul(add(add(mul(UP, Math.cos(lean)), mul(K.fwd, Math.sin(lean))), mul(right, bow)), this.rig.torso / Math.hypot(1, bow)));
       const step = (l, at, dur) => {
         const m = L[l];
@@ -861,7 +866,8 @@
             ahead = this.dirL(add(mul(K.fwd, -leg[1]), mul(UP, dot(leg, K.fwd))));
           }
           const knee = (a) => twoBone(root, end, r.thigh, r.shin, add(mul(across, s * Math.sin(a)), mul(ahead, Math.cos(a))));
-          const clear = (b) => this.clear(b.mid) > 0.09 * G;
+          // and a thigh comes no nearer the chest than a hip folds (60 degrees): with the foot up in front of the hip the knee went straight up
+          const tUp = norm(sub(chest, pelvis)), clear = (b) => this.clear(b.mid) > 0.09 * G && dot(norm(sub(b.mid, root)), tUp) < 0.5;
           let a = (P.kneeSplay * Math.PI) / 180;
           if (K) a = mix(a, Math.max(a, second ? 0.2 : 0.8), 1 - ramp(0.35, 0.6, len(sub(end, root)) / G));   // folded on the edge, the knee opens to the side, not up to the shoulder
           const most = second ? 1 : 1.75;

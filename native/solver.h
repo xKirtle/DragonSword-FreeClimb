@@ -1007,7 +1007,12 @@ namespace hold
                 if (D > most) want = add(want, mul(d, most / D - 1));
             }
             for (int i = 0; i < 3; i++) hips[i] = K.hips[i].to(want[i], 13, dt, 0.95);
-            double lean = K.lean.to(key({{0, K.lean.x}, {0.22, 1.05}, {0.4, 1.2}, {0.6, 1.1}, {0.75, 0.85}, {1, 0.04}}), 11, dt, 1);
+            // the chest and the head keep off the ground: coming up a slope the hips are low over it, and the same lean put the face on it
+            const double T = rig.torso;
+            auto room = [&](double a) { V d = add(mul(UP, std::cos(a)), mul(K.fwd, std::sin(a))); return std::min(wall->dist(add(hips, mul(d, T))) - 0.35 * T, wall->dist(add(hips, mul(d, 1.35 * T))) - 0.3 * T); };
+            double most = key({{0, K.lean.x}, {0.22, 1.05}, {0.4, 1.2}, {0.6, 1.1}, {0.75, 0.85}, {1, 0.04}});
+            for (int i = 0; i < 15 && most > 0 && room(most) < 0; i++) most = std::max(0.0, most - 0.08);
+            double lean = K.lean.to(most, 11, dt, 1);
             K.pelvis = hips;
             double bow = -0.16 * K.tilt.x;                       // and the chest leans over the foot that stands
             K.chest = add(hips, mul(add(add(mul(UP, std::cos(lean)), mul(K.fwd, std::sin(lean))), mul(right, bow)), rig.torso / std::hypot(1.0, bow)));
@@ -1187,7 +1192,10 @@ namespace hold
                     double a = P.kneeSplay * RAD;
                     if (K) a = mix(a, std::max(a, second ? 0.2 : 0.8), 1 - ramp(0.35, 0.6, len(sub(end, root)) / G));   // folded on the edge, the knee opens to the side, not up to the shoulder
                     const double most = second ? 1 : 1.75;
-                    while (a < most && !(clear(knee(a).mid) > 0.09 * G)) a += 0.03;
+                    // and a thigh comes no nearer the chest than a hip folds (60 degrees): with the foot up in front of the hip the knee went straight up
+                    const V tUp = norm(sub(chest, pelvis));
+                    auto fine = [&](const V& mid) { return clear(mid) > 0.09 * G && dot(norm(sub(mid, root)), tUp) < 0.5; };
+                    while (a < most && !fine(knee(a).mid)) a += 0.03;
                     m.splay += (a - m.splay) * decay(a > m.splay ? 22 : 8, dt);
                     double use = m.splay;
                     while (use < most && clear(knee(use).mid) < 0.05 * G) use += 0.02;
