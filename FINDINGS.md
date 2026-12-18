@@ -735,8 +735,8 @@ pose hides the animation.
   The landing pose is also settled for a second instead of a third of one: after a sideways jump the knees used to turn on for half a second.
 - `LeapTime = 6` in `tune.txt` shows a jump in slow motion. It keeps that value until the game restarts or it's set back to 0.9.
 - **The jump reworked (after v0.85; tried out in the preview first).** What changed, and why:
-  - **Longer:** `LeapFar` 1.5 times `LeapHeight` and the sideways length, so about 4.3 m up for Othello. It takes the root of that
-    longer (`LeapTime` 0.9 s becomes 1.1 s), as a real jump would.
+  - **Longer:** `LeapFar` 1.3 times `LeapHeight` and the sideways length, so about 3.8 m up for Othello. It takes the root of that
+    longer (`LeapTime` 0.9 s becomes 1.0 s), as a real jump would.
   - **A real crouch:** the hips go down until the arms are straight (99.5% of their length; before, by 0.1 leg lengths at most) and sit
     back from the rock by 0.3 of the drop. The hands stay on their holds. The feet step up one after the other until the legs are folded
     to 0.4 of their length, but stay 0.14 leg lengths under the hips, counted along the rock: higher, the knees could only go out to the
@@ -754,7 +754,11 @@ pose hides the animation.
   - **Round a corner that sticks out the hips jumped 70 cm in one frame.** Their straight path goes through the rock there, and they
     were pushed out the nearest way, which changes from one face to the other deep inside the corner. The longer jump made it show. They
     are pushed out the way the body faces now (`clear`), and so is a foot in the air.
-  - `run.sh jump`, all characters, at the new length: no bone turns 45 degrees or more in a frame on flat walls, 2 cases at corners
+  - **The catch on a wall:** the chest leaned in to the rock and the hips went out, to give the knees room. On a vertical wall that
+    turned the torso 15 to 20 degrees in the air and back. Now it leans in 30% of that (none at all looked stiff) and the hips come in
+    by a quarter of what they stand off beyond 0.4 leg lengths, about 4 cm. The knees are 1 degree wider for it, on average. On an
+    overhang it is as before.
+  - `run.sh jump`, all characters, at 1.5 times the old length (it is 1.3 now): no bone turns 45 degrees or more in a frame on flat walls, 2 cases at corners
     (the old jump at this length: 597). 14 of 360 jumps round a corner still put a knee 2 to 8 cm into it for a few frames.
   - `run.sh jparity` and `jparity.js` compare six jumps between the mod and the preview, as `parity` does for climbing: they agree to
     0.01 cm.

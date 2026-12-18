@@ -72,15 +72,18 @@
       if (!to) return;
       this.over = ramp(95, 115, Math.acos(clamp(to.n[1], -1, 1)) / RAD);      // how much of an overhang it lands on: there it hangs and swings
       const { a, b, A, G, way, rock } = this;
-      // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach, the chest closer to
-      // the rock and the hips a little further off it, so that the knees have room and needn't open.
+      // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach. On a wall the hips hang
+      // in a little closer to the rock, under the hands, and the chest leans in only a little: leaning in far, the body turned in
+      // the air and the seat stuck out (with none of it, it looked stiff). On an overhang the chest is closer to the rock and the
+      // hips a little further off it, so that the knees have room and needn't open.
+      const leans = mix(0.3, 1, this.over) * 1.4, hips = mix(0.25, -0.3, this.over);
       const dir = norm(add(mul(way, 0.7), mul(UP, 0.8))), into = mul(b.n, -Math.min(0.25 * A, Math.max(0, rock.dist(b.pelvis) - 0.4 * G)));
       for (let s = 0; s < 0.5 * G; s += 0.01 * G) {
-        const at = sub(mul(into, -0.3), mul(dir, s)), up = sub(b.chest, b.pelvis), chest = add(at, sub(mul(norm(add(up, mul(into, 1.4))), len(up)), up));
+        const at = sub(mul(into, hips), mul(dir, s)), up = sub(b.chest, b.pelvis), chest = add(at, sub(mul(norm(add(up, mul(into, leans))), len(up)), up));
         let most = 0;
         for (let l = 0; l < 2; l++) most = Math.max(most, len(sub(sub(b.limbs[l].end, b.limbs[l].root), chest)));
         if (s > 0 && most > 0.93 * A) break;
-        this.hang = at; this.lean = mul(into, 1.4);
+        this.hang = at; this.lean = mul(into, leans);
       }
       // Each limb lets go once the body has gone as far as it can follow, and is put down where it reaches its hold
       for (let l = 0; l < 4; l++) {
@@ -321,9 +324,9 @@
   }
 
   // The mod's settings for it (dllmain.cpp): ClimbJumpSpeed 520 cm/s for ClimbJumpTime 0.35 s to the side (for a leg of 100 cm),
-  // LeapHeight 2.6 leg lengths straight up, both times LeapFar 1.5; LeapTime 0.9 s (times the root of LeapFar, like a real
+  // LeapHeight 2.6 leg lengths straight up, both times LeapFar 1.3; LeapTime 0.9 s (times the root of LeapFar, like a real
   // jump's), LeapCoil 0.2 s more for the crouch, LeapHang 0.6 s more hanging and swinging on an overhang
-  const JUMP = { side: 5.2 * 0.35, up: 2.6, far: 1.5, time: 0.9, coilTime: 0.2, hang: 0.6 };
+  const JUMP = { side: 5.2 * 0.35, up: 2.6, far: 1.3, time: 0.9, coilTime: 0.2, hang: 0.6 };
   // Leap::clock: the jump's own t (0..1), s seconds after it began. time: all of it without the two below; coil: more for the
   // crouch (on an overhang more still, for the feet to step up in; the hips stand still at the bottom of it, so no jump in
   // speed); hang: more from the catch to the end, landing on an overhang (time slows down over a tenth of a second, and stays slow)

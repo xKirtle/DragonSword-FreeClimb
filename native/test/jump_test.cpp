@@ -47,7 +47,7 @@ int main(int argc, char** argv)
             Climber c(S.rig(1), P, &wall, {0, 0, 40});
             for (int i = 0; i < 150; i++) c.update(1.0 / 60, 0, i > 60 ? 1 : 0);
             double x = ways[way][0], y = ways[way][1], l = std::hypot(x, y);
-            auto path = static_cast<Wall&>(wall).walk(wall.onto(c.carrier()), c.dirW({x / l, y / l, 0}), leapFar(x, y, 520 * 0.35 * 1.5 * c.G / 100, 2.6 * 1.5 * c.G));
+            auto path = static_cast<Wall&>(wall).walk(wall.onto(c.carrier()), c.dirW({x / l, y / l, 0}), leapFar(x, y, 520 * 0.35 * 1.3 * c.G / 100, 2.6 * 1.3 * c.G));
             Climber next(c.rig, P, &wall, path.back().p);
             for (int step = 0; settleIn(next, step);) {}
             Body from = bodyOf(c);

@@ -19,7 +19,7 @@ int main()
                 for (int i = 0; i < 150; i++) c.update(1.0 / 60, 0, 1);
                 for (int i = 0; i < 30; i++) c.update(1.0 / 60, 0, 0);
                 const double up = std::max(r.stick[1], 0.6), size = std::hypot(up, r.stick[0]);
-                const double far = leapFar(r.stick[0], up, 5.2 * 0.35 * 1.5 * c.G, 2.6 * 1.5 * c.G);
+                const double far = leapFar(r.stick[0], up, 5.2 * 0.35 * 1.3 * c.G, 2.6 * 1.3 * c.G);
                 auto path = static_cast<Wall&>(w).walk(w.onto(c.carrier()), c.dirW({r.stick[0] / size, up / size, 0}), far);
                 size_t good = 0;
                 for (size_t i = 1; i < path.size(); ++i)
@@ -36,7 +36,7 @@ int main()
                     const Body o = leap.at(i / 20.0);
                     printf("%s %d %d %.3f %.3f %.3f %.3f %.3f %.3f", r.who, r.scene, i, o.s.pelvis[0], o.s.pelvis[1], o.s.pelvis[2], o.s.chest[0], o.s.chest[1], o.s.chest[2]);
                     for (auto& l : o.s.limbs) printf(" %.3f %.3f %.3f %.3f %.3f %.3f", l.mid[0], l.mid[1], l.mid[2], l.end[0], l.end[1], l.end[2]);
-                    printf(" %.4f\n", Leap::clock(i * 0.09, 0.9 * std::sqrt(1.5), 0.2, 0.6, leap.overhang()));
+                    printf(" %.4f\n", Leap::clock(i * 0.09, 0.9 * std::sqrt(1.3), 0.2, 0.6, leap.overhang()));
                 }
             }
 }

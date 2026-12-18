@@ -299,17 +299,20 @@ namespace hold
         {
             coil();
             over = ramp(95, 115, std::acos(clamp(b.n[1], -1, 1)) / RAD);      // how much of an overhang it lands on: there it hangs and swings
-            // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach, the chest closer to
-            // the rock and the hips a little further off it, so that the knees have room and needn't open.
+            // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach. On a wall the hips hang
+            // in a little closer to the rock, under the hands, and the chest leans in only a little: leaning in far, the body turned in
+            // the air and the seat stuck out (with none of it, it looked stiff). On an overhang the chest is closer to the rock and the
+            // hips a little further off it, so that the knees have room and needn't open.
+            const double leans = mix(0.3, 1, over) * 1.4, hips = mix(0.25, -0.3, over);
             const V dir = norm(add(mul(way, 0.7), mul(UP, 0.8))), in = mul(b.n, -std::min(0.25 * A, std::max(0.0, rock->dist(b.s.pelvis) - 0.4 * G)));
             for (double s = 0; s < 0.5 * G; s += 0.01 * G)
             {
-                const V at = sub(mul(in, -0.3), mul(dir, s)), up = sub(b.s.chest, b.s.pelvis), chest = add(at, sub(mul(norm(add(up, mul(in, 1.4))), len(up)), up));
+                const V at = sub(mul(in, hips), mul(dir, s)), up = sub(b.s.chest, b.s.pelvis), chest = add(at, sub(mul(norm(add(up, mul(in, leans))), len(up)), up));
                 double most = 0;
                 for (int l = 0; l < 4; l++)
                     if (isHand(l)) most = std::max(most, len(sub(sub(b.s.limbs[l].end, b.s.limbs[l].root), chest)));
                 if (s > 0 && most > 0.93 * A) break;
-                hang = at, lean = mul(in, 1.4);
+                hang = at, lean = mul(in, leans);
             }
             // Each limb lets go once the body has gone as far as it can follow, and is put down where it reaches its hold
             for (int l = 0; l < 4; l++)
