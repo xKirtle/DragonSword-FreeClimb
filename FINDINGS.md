@@ -4,9 +4,10 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-18): **v0.86**. Hold-based climbing (section 11): hands and feet stay where they were put, and
-everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
-(`HoldClimbing = 0`). Tested in game on Othello, Dana and Roxy (the cloth on
+Current state (2026-12-18): **v0.87**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 was removed in
+v0.87, with its Mixamo animations, limb tables and settings; sections 4 and 5 describe it as it was (the code is at
+tag `v0.86`). A character whose bones can't be bound still climbs, unposed. Tested in game on Othello, Dana and Roxy (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
 
 ## Contents
@@ -35,12 +36,12 @@ Lute, Cerese and Othello); the other characters only offline.
 | `native/test/` | Offline tests of it, no game needed: `run.sh pose`, `round`, `jump`, `rock`, `top` (the body over a ledge), `step` (the legs over a ledge), `ledge` (past ledges in mid-wall) |
 | `prototype/` | The browser prototype it was ported from (section 10) |
 | `native/CMakeLists.txt` | Builds `main.dll` against a RE-UE4SS checkout (v4.0.0, 30afe5ff) |
-| `tools/install.ps1` | Copies the Lua script, `main.dll`, the animation pak and the limb tables into the game |
+| `tools/install.ps1` | Copies the Lua script, `main.dll` and the pak into the game |
 | `tools/anim/` | The animation pipeline (Blender, Unreal 5.3, pak). See section 4 |
 | `tools/bench/` | The test bench: `run.sh`, `analyse.py`, `diag.py`, `redeploy.ps1`, `restore_game.ps1` |
 | `research/` | `fn.py` (disassemble a whole function from `.pdata`), `sig.py` (unique byte pattern for a function) |
 | `build_inputs/skeletons/` | The 41 player skeletons dumped from the paks (JSON), input to the animation build. Game data, so not in the repository |
-| `build_output/` | The last built `main.dll`, `zz_FreeClimb-WindowsClient_P.pak` and limb tables. Not in the repository |
+| `build_output/` | The last built `main.dll`, `zz_FreeClimb-WindowsClient_P.pak`. Not in the repository |
 | `DEVELOPMENT.md` | Older working notes (game internals as first found). This file supersedes it |
 
 **Native part.** CMake with Visual Studio 2022's bundled cmake, config `Game__Shipping__Win64`, target
@@ -61,11 +62,11 @@ relaunch in one go. `close_game.ps1` asks the game's window to close and never f
 **Settings for players.** `Mods\FreeClimb\settings.txt` (section 11). What follows is for development.
 
 **Settings.** Defaults are in the table at the top of `native/dllmain.cpp`. The Lua `CONFIG` table overrides them
-(the Lua sets `ClimbTempo = 1.45`, which decides the climbing speed; `ClimbSpeed` only counts when that is 0). With debug on, a file `Mods\FreeClimb\tune.txt` (`Name = value` lines) is
+(hold climbing takes its speed from `settings.txt`; `ClimbSpeed` is for a character that can't be posed). With debug on, a file `Mods\FreeClimb\tune.txt` (`Name = value` lines) is
 re-read every 0.5 s, so settings can be changed while the game runs.
 
 **Debug keys** (install with `-DebugKeys`): F6 probe (movement mode, stamina, familiar limits), F7 climbing on/off,
-F8 knee mode (debug), F9 IK test (raises the left hand), F10 IK layer on/off, F11 test bench.
+F10 the mod's animation layer on/off, F11 test bench.
 
 ---
 
@@ -209,6 +210,11 @@ found by name. The only byte pattern is the stamina hook (section 2).
 
 ## 4. Animation pipeline
 
+> **Since v0.87** the pak holds only the `FC_IK` blueprint for each skeleton (22 "modify bone" nodes): steps 1, 2,
+> the blueprint part of 4, and 5 below. The Mixamo animations, the retarget (step 3), the limb tables and `-Animated`
+> are gone, with `retarget_blender.py`, `import_anim.py` and `retarget.py`. The rest of this section is the record of
+> how the animations of v0.61 were made.
+
 ### Why custom animations
 
 The game has no on-foot climbing animation:
@@ -287,6 +293,9 @@ Dana and Othello have the animations of v0.61 (`-Animated`; about 3 minutes per 
 ---
 
 ## 5. Animation and IK at runtime
+
+> **Removed in v0.87**, except for attaching the blueprint and the parkour animation over the top. Kept as the record
+> of the animation-led climbing of v0.61.
 
 ### Loading and attaching
 

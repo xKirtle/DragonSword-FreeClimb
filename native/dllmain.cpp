@@ -71,7 +71,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.86"
+#define FREECLIMB_VERSION "0.87"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -82,16 +82,10 @@ namespace
         {"Enabled", 1},
         {"Debug", 0},              // log state once a second
         {"ClimbReplay", 0},        // keys to record a climb and replay it (film.h); in settings.txt
-        {"HoldClimbing", 1},       // 1: hands and feet stay on their holds (solver.h), 0: the animation-led climbing of v0.61.
+        {"HoldClimbing", 1},       // 1: hands and feet stay on their holds (solver.h), 0: the plain fallback (no holds).
                                    // Its own settings are hold::SETTINGS, in settings.txt
-        {"ClimbTempo", 1.45},      // climbing speed as a multiple of the character's own climbing animation's (Dana 51,
-                                   // Othello 69 cm/s): how fast the animation plays, the same for everyone. 0: use ClimbSpeed
-        {"ClimbSpeed", 100},       // cm/s along the wall with ClimbTempo 0, or for a character without the animation
+        {"ClimbSpeed", 100},       // cm/s along the wall in the plain fallback climbing
         {"ClimbSideSpeed", 95},    // cm/s sideways (the shimmy); never faster than climbing up
-        {"ShimmyStride", 90},      // cm the hands move per shimmy step (the leading hand reaches, the other meets it)
-        {"ShimmyPhase", 0.14},     // share of a step the shimmy animation runs behind the hands' steps (lines their reaches up)
-        {"ShimmyHandGap", 35},     // cm between the hands when they meet
-        {"ShimmyFootGap", 30},     // cm between the feet when they gather while shimmying (a stride more when wide)
         {"ClimbJumpSpeed", 520},   // cm/s during a climb jump
         {"ClimbJumpTime", 0.35},   // s
         {"LeapHeight", 2.6},       // leg lengths a jump goes straight up with HoldClimbing (to the side: the two above)
@@ -106,10 +100,6 @@ namespace
         {"MaxWallNormalZ", -1},    // surfaces flatter than this are floor, not wall; -1: what the character can't walk on
         {"MinWallNormalZ", -0.9},  // overhangs steeper than this (about 65 degrees past vertical) can't be climbed
         {"TiltToWall", 1},         // 1: lean the body parallel to the wall (needed for overhangs and slopes)
-        {"DiagReach", 50},         // cm hands reach sideways toward a diagonal (feet 60% of it)
-        {"FootLead", 0},           // s the feet run ahead of the arms in the loop (0: as the animation has them)
-        {"DiagRoll", 0},           // degrees the body rolls toward a diagonal (0: blend gaits instead)
-        {"DiagRollRate", 6},       // how fast it rolls (1/s)
         {"DiagRollSign", 1},       // flips the roll direction (engine convention check)
         {"NoVault", 1},            // 1: the game's own vault over a low edge is off while climbing
         {"StandQuiet", 1},         // 1: stop the game's landing animation after the move over the top (2: whatever it plays then)
@@ -128,35 +118,8 @@ namespace
         // slot. On the wall it's held at one frame (PoseTime, a share of its length) and rocked around it while
         // moving (PoseSwing); climbing over the top plays it through, from MantleStart, in MantleTime seconds.
         {"Animate", 1},
-        {"IK", 1},                 // hands and feet reach for the rock (FreeClimb's post-process IK blueprint, from the pak)
-        {"IKTest", 0},             // debug: 1 = raise the left hand above the head (proves the IK runs)
-        {"IKReach", 45},           // cm a hand or foot may move off its animated spot to reach the rock
-        {"IKHandGap", 4},          // cm between the rock and the hand / foot bone
-        {"IKFootGap", 12},         // cm between the rock and the foot bone
-        {"IKElbowOut", 30},        // cm the elbows are aimed out to the side, below the hands
-        {"IKSideSlip", 20},        // cm a planted hand may lag sideways before it re-plants
-        {"IKFootSlip", 30},        // cm a planted foot may fall behind before it steps (half that sideways)
-        {"IKHandSpread", 17},      // cm from the body's middle to each hand (about shoulder width)
-        {"IKHandNarrow", 0.8},     // 0..1: how far the hands are moved to that spread
-        {"IKFootLift", 22},        // cm the feet are raised toward the hips (bends the legs)
-        {"IKFootNarrow", 0.3},     // 0..1: how far the feet are pulled in toward the body's middle
-        {"IKFootLiftOff", 8},      // cm a foot between holds comes off the rock
-        {"IKLegMax", 0.85},        // 0..1: how far of its full length a leg may stretch (keeps the knees bent)
-        {"IKArmMax", 0.85},        // 0..1: how far of its full length an arm may stretch (0: no limit)
-        {"Gait", 0},               // 1 procedural climbing (holds placed by the mod, any direction), 0 the older animation-led one
-        {"GaitStride", 60},        // cm each hand / foot moves per step (scaled by the character's leg length)
-        {"GaitFootGap", 40},       // cm between the feet at rest
-        {"GaitStepTime", 0.4},     // a step's duration as a share of the time the body takes to cover a stride
-        {"GaitPoseTime", -1},      // s into the climbing loop held as the posture; -1: pick it (even limbs, hips close in)
-        {"GaitHandReach", 0.95},   // a planted hand steps before its arm is stretched past this share of its length
-        {"GaitSymmetric", 1},      // rest spots: hands level, feet level
-        {"GaitFootReach", 0.85},   // the same for a foot and its leg
+        {"IK", 1},                 // 0: FreeClimb's post-process blueprint (from the pak) is switched off; hold climbing needs it
         {"BenchFreeStamina", 1},   // test bench: climbing costs no stamina while it runs
-        {"GaitBodyRate", 1.0},     // body sways per stride climbed (1: one drift each way per two strides)
-        {"GaitBodySway", 0.12},    // s of the climbing loop the body drifts either side of its posture frame
-        {"GaitHandLift", 8},       // cm a hand comes off the rock while it moves
-        {"GaitFootLift", 10},      // cm a foot comes off the rock while it moves
-        {"GaitSettle", 12},        // cm off its rest spot a limb may be when still before it re-places
         {"ClothGravity", 30000},   // how strongly cloth hangs down while climbing; 0: as the game has it
         {"ClothAway", 0.5},        // ... and how far from straight down it hangs away from the wall (0.5: 27 degrees)
         {"ClothTrail", 1},         // ... 1: it lags behind when a limb swings, 0: it swings round with it
@@ -167,14 +130,6 @@ namespace
         {"BenchKeys", 0},          // test: 1 also tells the game about the bench's stick, as real keys do
         {"BenchRide", 0},          // test: 1 calls the familiar 2 s into the next climb, and gets off it 5 s later
         {"BenchGo", 0},            // test bench: set to 1 (F11, or a file named bench.go in the mod folder) to run it
-        {"LegSolver", 1},          // 1 legs through the full-body leg rig (one-way knees), 0 the older two-bone IK
-        {"KneeMode", 0},           // 0 aim from the animation's knee, 1 above the leg's middle, 2 no leg IK, 3 KneeSplay
-        {"KneeSplay", 40},         // KneeMode 3: degrees the knees point out from straight at the wall (90: sideways)
-        {"KneeSplayMax", 80},      // KneeMode 3: the widest splay used to keep a knee off the rock
-        {"KneeClear", 4},          // cm a knee keeps off the rock
-        {"IKKneeIn", 15},          // cm the knee aim point sits toward the rock from the animated knee
-        {"IKKneeOut", 10},         // cm the knee aim point sits out to that leg's side
-        {"ClimbAnimRate", 1.0},    // FreeClimb's own climbing loop (pak): animation speed at full climbing speed
         {"AnimSlot", 0},           // 0 FullBody, 1 DefaultSlot
         {"PoseTime", 0.3},
         {"PoseSwing", 0.04},
@@ -848,10 +803,6 @@ namespace
     // gets it from its next spawn (switching characters), so the mesh asset is also given it the moment it's created
     // (a load after it was unloaded). The mod drives the nodes by writing their structs in the running instance.
     enum Limb { HandL, HandR, FootL, FootR, LimbCount };
-    struct LimbNode
-    {
-        int alpha = -1, effector = -1, joint = -1;
-    };
     struct PoseNode   // a bone the hold-based climbing sets: its Modify Bone node's fields
     {
         int alpha = -1, pos = -1, rot = -1;
@@ -862,54 +813,17 @@ namespace
         UObject* cls{};          // FC_IK_C for this character, if the pak has one
         UObject* inst{};         // the running post-process instance we bound
         FWeakObjectPtr ref;      // the same one, safe to look up once the character may be gone
-        LimbNode limb[LimbCount];
         PoseNode pose[hold::POSED];
         bool posable = false;    // every bone has its node, and the rest pose was read
         hold::Skeleton rest;
-        bool driven = false;     // we wrote a nonzero alpha (so we must zero it again)
-        double play_dir = 1;     // which way the climbing loop last played (-1: climbing down)
-        double diag = 0;         // -1..1: how much of the climb heads to the character's right (diagonals)
-        bool have_rock = false;  // the rock straight behind the capsule this frame (knee clearance)
-        V3 rock_pt;
-        uint64_t rock_frame = 0;
         bool made = false;       // we tried creating the instance ourselves
         std::wstring skeleton;
-        double weight = 0;       // climbing IK blend, 0..1
-        V3 target[LimbCount];    // smoothed effector targets
-        bool have_target[LimbCount]{};
-        int time_var = -1, weight_var = -1;   // the blueprint's ClimbTime / ClimbWeight (it plays the climb itself)
-        int side_time_var = -1, side_weight_var = -1, side_dir_var = -1;   // SideTime / SideWeight / SideDir
-        bool vars_double = false;
-        bool locked[LimbCount]{};   // gripping: the target is pinned in the world
-        V3 joint[LimbCount];        // smoothed elbow / knee aim points
-        bool have_joint[LimbCount]{};
-        V3 lock_pos[LimbCount];
-        // the leg rig (full-body IK with one-way knees): its goals, by limb (FootL / FootR), as instance offsets
-        // A leg-rig goal: the Goals array's place in the instance, the goal's index and size, and its fields' offsets
-        // in the goal. The array's memory is looked up on every use: the game may rebuild it (a teleport did).
-        struct RigGoal { int arr = -1, index = -1, size = 0, name = -1, pos = -1, alpha = -1, space = -1; } rig[LimbCount];
-        double side_b = 0;          // sideways distance travelled on the wall (cm)
-        // procedural gait: each limb's hold on the rock, and the step it's making to the next one
-        V3 hold[LimbCount], from[LimbCount];
-        double swing[LimbCount]{-1, -1, -1, -1};   // 0..1 while stepping, -1 planted
-        double swing_len[LimbCount]{};              // s the current step takes
-        bool have_hold[LimbCount]{};
-        int last_step = -1;
-        V3 vel;                                     // smoothed body velocity along the wall
-        V3 gait_prev;
-        bool have_gait_prev = false;
-        V3 prev_loc;
-        bool have_prev = false;
-        V3 base[LimbCount];                         // each limb's spot in the animation last frame (world)
-        bool have_base[LimbCount]{};
-        double loose[LimbCount]{};                  // s since the limb let go (or changed gait)
-        bool was_side = false;                      // shimmying last frame
+        // for the test bench: where each hand and foot was told to be, and how far through its step (-1 planted)
+        V3 target[LimbCount];
+        double swing[LimbCount]{-1, -1, -1, -1};
     } K;
 
     uint64_t g_frame = 0;          // ticks so far
-    double g_gait_pose_time = 0;   // s into the climbing animation held as the gait's posture
-    double g_push_speed = 0;   // cm the climbing loop's gripping limbs move per animation second (0: unknown)
-    double g_side_push[2]{}, g_side_len[2]{};   // the same for the shimmies (left, right), and their lengths in s
     std::mutex g_ik_mutex;
     std::unordered_map<std::wstring, UClass*> g_ik_by_mesh;   // mesh asset name -> FC_IK_C
 
@@ -942,42 +856,10 @@ namespace
     auto ik_bind(UObject* inst) -> int
     {
         int found = 0;
-        for (auto& l : K.limb) l = LimbNode{};
-        for (auto& g : K.rig) g = IKState::RigGoal{};
         for (auto& n : K.pose) n = PoseNode{};
         for (FProperty* p : inst->GetClassPrivate()->ForEachPropertyInChain())
         {
             auto* sp = CastField<FStructProperty>(p);
-            if (sp && sp->GetStruct() && sp->GetStruct()->GetName() == STR("AnimNode_IKRig"))
-            {
-                // Leg rig: its goals live in the node's Goals array (FIKRigGoal), found by name
-                UStruct* st = sp->GetStruct();
-                int base = p->GetOffset_Internal();
-                FArrayProperty* ap = nullptr;
-                for (FProperty* q : st->ForEachPropertyInChain())
-                    if (ik_lower(q->GetName()) == STR("goals")) ap = CastField<FArrayProperty>(q);
-                auto* inner = ap ? CastField<FStructProperty>(ap->GetInner()) : nullptr;
-                if (!inner || !inner->GetStruct()) continue;
-                UStruct* gs = inner->GetStruct();
-                int on = offset_ci(gs, STR("Name")), opos = offset_ci(gs, STR("Position")),
-                    oal = offset_ci(gs, STR("PositionAlpha")), osp = offset_ci(gs, STR("PositionSpace"));
-                int size = inner->GetElementSize();
-                if (on < 0 || opos < 0 || oal < 0 || osp < 0 || size <= 0) continue;
-                int arr = base + ap->GetOffset_Internal();
-                uint8_t* data = at<uint8_t*>(inst, arr);
-                int32_t num = at<int32_t>(inst, arr + 8);
-                for (int g = 0; data && g < num; ++g)
-                {
-                    uint8_t* goal = data + static_cast<size_t>(g) * size;
-                    std::wstring gn = ik_lower(reinterpret_cast<FName*>(goal + on)->ToString());
-                    int l = gn == STR("fc_foot_l") ? FootL : gn == STR("fc_foot_r") ? FootR : -1;
-                    if (l < 0) continue;
-                    K.rig[l] = {arr, g, size, on, opos, oal, osp};
-                    *reinterpret_cast<float*>(goal + oal) = 0.f;
-                    log("ik: leg rig goal " + narrow(gn) + " bound");
-                }
-                continue;
-            }
             if (sp && sp->GetStruct() && sp->GetStruct()->GetName() == STR("AnimNode_ModifyBone"))
             {
                 UStruct* st = sp->GetStruct();
@@ -986,34 +868,9 @@ namespace
                 if (ob < 0 || oa < 0 || ot < 0 || orot < 0) continue;
                 std::string bone = narrow(ik_lower(at<FName>(inst, base + ob).ToString()));
                 for (int i = 0; i < hold::POSED; ++i)
-                    if (hold::boneName(i) == bone) K.pose[i] = {base + oa, base + ot, base + orot}, at<float>(inst, base + oa) = 0.f;
+                    if (hold::boneName(i) == bone) K.pose[i] = {base + oa, base + ot, base + orot}, at<float>(inst, base + oa) = 0.f, ++found;
                 continue;
             }
-            if (!sp || !sp->GetStruct() || sp->GetStruct()->GetName() != STR("AnimNode_TwoBoneIK")) continue;
-            UStruct* st = sp->GetStruct();
-            int base = p->GetOffset_Internal();
-            int bone = offset_ci(st, STR("IKBone"));   // FBoneReference starts with its FName BoneName
-            if (bone < 0) continue;
-            std::wstring name = ik_lower(at<FName>(inst, base + bone).ToString());
-            int i = name == STR("hand_l") ? HandL : name == STR("hand_r") ? HandR : name == STR("foot_l") ? FootL
-                  : name == STR("foot_r") ? FootR : -1;
-            if (i < 0) continue;
-            int oa = offset_ci(st, STR("Alpha")), oe = offset_ci(st, STR("EffectorLocation")),
-                oj = offset_ci(st, STR("JointTargetLocation")), oin = offset_ci(st, STR("AlphaInputType")),
-                oact = offset_ci(st, STR("ActualAlpha")), osp = offset_ci(st, STR("EffectorLocationSpace"));
-            {
-                char buf[320];
-                V3 e = oe >= 0 ? at<V3>(inst, base + oe) : V3{};
-                snprintf(buf, sizeof buf, "ik: node %s at +%X: alpha %.3f (input type %d, actual %.3f), effector %.0f,%.0f,%.0f space %d, link %d",
-                         narrow(name).c_str(), base, oa >= 0 ? at<float>(inst, base + oa) : -1.f,
-                         oin >= 0 ? at<uint8_t>(inst, base + oin) : -1, oact >= 0 ? at<float>(inst, base + oact) : -1.f,
-                         e.x, e.y, e.z, osp >= 0 ? at<uint8_t>(inst, base + osp) : -1, at<int32_t>(inst, base + 0x18));
-                log(buf);
-            }
-            if (oa < 0 || oe < 0 || oj < 0) continue;
-            K.limb[i] = {base + oa, base + oe, base + oj};
-            at<float>(inst, base + oa) = 0.f;   // start off, whatever the blueprint says
-            ++found;
         }
         return found;
     }
@@ -1055,62 +912,6 @@ namespace
         }
     }
 
-    auto ik_var(int off, double v) -> void
-    {
-        if (!K.inst || off < 0) return;
-        if (K.vars_double) at<double>(K.inst, off) = v;
-        else at<float>(K.inst, off) = static_cast<float>(v);
-    }
-
-    auto ik_set(Limb l, double alpha, const V3& effector, const V3& joint) -> void
-    {
-        const LimbNode& n = K.limb[l];
-        if (!K.inst || n.alpha < 0) return;
-        at<float>(K.inst, n.alpha) = static_cast<float>(alpha);
-        at<V3>(K.inst, n.effector) = effector;
-        at<V3>(K.inst, n.joint) = joint;
-        if (alpha > 0) K.driven = true;
-    }
-
-    // The goal's memory now, or null if the array no longer holds it (by index and name)
-    auto rig_goal(Limb l) -> uint8_t*
-    {
-        const auto& g = K.rig[l];
-        if (!K.inst || g.arr < 0) return nullptr;
-        uint8_t* data = at<uint8_t*>(K.inst, g.arr);
-        int32_t num = at<int32_t>(K.inst, g.arr + 8);
-        if (!data || g.index >= num) return nullptr;
-        uint8_t* goal = data + static_cast<size_t>(g.index) * g.size;
-        std::wstring gn = ik_lower(reinterpret_cast<FName*>(goal + g.name)->ToString());
-        if (gn != (l == FootL ? STR("fc_foot_l") : STR("fc_foot_r"))) return nullptr;
-        return goal;
-    }
-
-    // A foot through the leg rig: world-space goal, alpha. False if there's no rig for it.
-    auto rig_set(Limb l, double alpha, const V3& target) -> bool
-    {
-        const auto& g = K.rig[l];
-        if (CFG(LegSolver) == 0) return false;
-        uint8_t* goal = rig_goal(l);
-        if (!goal) return false;
-        goal[g.space] = 2;   // EIKRigGoalSpace::World
-        *reinterpret_cast<V3*>(goal + g.pos) = target;
-        *reinterpret_cast<float*>(goal + g.alpha) = static_cast<float>(alpha);
-        if (alpha > 0) K.driven = true;
-        return true;
-    }
-
-    auto ik_off() -> void
-    {
-        if (!K.inst || !K.driven) return;
-        ik_var(K.weight_var, 0.0);
-        for (auto& n : K.limb)
-            if (n.alpha >= 0) at<float>(K.inst, n.alpha) = 0.f;
-        for (int l = FootL; l <= FootR; ++l)
-            if (uint8_t* goal = rig_goal(static_cast<Limb>(l))) *reinterpret_cast<float*>(goal + K.rig[l].alpha) = 0.f;
-        K.driven = false;
-    }
-
     // Once per character: find its FC_IK and put it on the mesh asset. Every frame: find the running instance.
     auto ik_update(Frame& f) -> bool
     {
@@ -1121,7 +922,6 @@ namespace
         {
             K = IKState{};
             K.ch = f.ch;
-            g_push_speed = 0;
             UObject* mesh = at<UObject*>(comp, G.mesh_asset);
             int sk_off = mesh ? offset_in(mesh->GetClassPrivate(), STR("Skeleton")) : -1;
             UObject* skeleton = sk_off >= 0 ? at<UObject*>(mesh, sk_off) : nullptr;
@@ -1178,7 +978,6 @@ namespace
         if (inst != K.inst)
         {
             K.inst = nullptr;
-            K.driven = false;
             if (!inst || inst->GetClassPrivate() != K.cls)
             {
                 static UObject* told{};
@@ -1197,21 +996,8 @@ namespace
             K.posable = K.rest.complete();
             for (int i = 0; i < hold::POSED; ++i)
                 if (K.pose[i].alpha < 0 && K.rest.has[i]) K.posable = false;
-            log(K.posable ? "hold climbing: every bone bound" : "hold climbing: not for this character (bones or nodes missing), using the older climbing");
-            K.time_var = K.weight_var = K.side_time_var = K.side_weight_var = K.side_dir_var = -1;
-            for (FProperty* p : inst->GetClassPrivate()->ForEachPropertyInChain())
-            {
-                std::wstring nm = ik_lower(p->GetName());
-                if (nm == STR("climbtime")) K.time_var = p->GetOffset_Internal();
-                if (nm == STR("climbweight")) K.weight_var = p->GetOffset_Internal();
-                if (nm == STR("sidetime")) K.side_time_var = p->GetOffset_Internal();
-                if (nm == STR("sideweight")) K.side_weight_var = p->GetOffset_Internal();
-                if (nm == STR("sidedir")) K.side_dir_var = p->GetOffset_Internal();
-                if (nm == STR("climbtime")) K.vars_double = p->GetClass().GetName() == STR("DoubleProperty");
-            }
-            ik_var(K.weight_var, 0.0);
-            log("ik: running, " + std::to_string(n) + " of 4 limbs bound" +
-                (K.time_var >= 0 && K.weight_var >= 0 ? std::string(", plays the climb itself (") + (K.vars_double ? "double" : "float") + ")" : ""));
+            log(K.posable ? "hold climbing: every bone bound" : "hold climbing: not for this character (bones or nodes missing), climbing without placing hands and feet");
+            log("ik: running, " + std::to_string(n) + " of " + std::to_string(hold::POSED) + " bones bound");
         }
         return K.inst != nullptr;
     }
@@ -1235,15 +1021,6 @@ namespace
         }
         if (want_off) return;
         if (!ik_update(f)) return;
-        if (CFG(IKTest) != 0)
-        {
-            Call c(G.actor_forward);
-            c.run(f.ch);
-            V3 fw = c.p<V3>(STR("ReturnValue"));
-            V3 up{0, 0, 1}, right{-fw.y, fw.x, 0};
-            ik_set(HandL, 1.0, f.loc + up * 110 + fw * 25 - right * 20, f.loc + up * 40 - right * 80);
-            return;
-        }
     }
 
     // ------------------------------------------------------------------ animation
@@ -1256,16 +1033,6 @@ namespace
         UObject* seq{};
         double length = 0;
         double retry = 0;       // s until the next lookup after a failed one
-        UObject* climb{};       // FreeClimb's own climbing loop for this character (from the mod's pak), if any
-        double climb_len = 0;
-        double cycle = 0;       // playback position in the climbing loop
-        double side_cycle = 0;  // ... in the shimmy
-        double side_w = 0;      // 0: climbing loop, 1: shimmy
-        double side_target = 0;
-        double side_dir = 1;    // 0: shimmy left, 1: shimmy right
-        V3 prev_loc;            // character location last frame (the loop follows the distance actually climbed)
-        double body_phase = 0;  // procedural gait: the body's sway, radians
-        bool have_prev = false;
         UObject* playing{};     // the sequence the montage plays
         UObject* montage{};     // the dynamic montage currently playing, if ours
         UObject* ai{};          // the anim instance it plays on
@@ -1302,26 +1069,6 @@ namespace
             return nullptr;
         }
         std::wstring sk_name = skeleton->GetName(), sk_path = skeleton->GetPathName();
-        // FreeClimb's own climbing loop, retargeted to this skeleton: /Game/Mods/FreeClimb/<skeleton>/FC_ClimbUp
-        {
-            std::wstring path = STR("/Game/Mods/FreeClimb/") + sk_name + STR("/FC_ClimbUp.FC_ClimbUp");
-            Call c(G.load_asset);
-            new (&c.p<uint8_t>(STR("Asset"))) TSoftObjectPtr<UObject>(FSoftObjectPath(FString(path.c_str())));
-            c.run(G.kismet);
-            A.climb = c.p<UObject*>(STR("ReturnValue"));
-            if (A.climb)
-            {
-                // Nothing in the game references it: keep it from being garbage collected while it's not playing
-                // (the game's own actions interrupt our montage, and replaying a freed animation crashes).
-                A.climb->SetRootSet();
-                A.climb_len = at<float>(A.climb, G.seq_length);
-                char buf[64];
-                snprintf(buf, sizeof buf, " (%.2f s)", A.climb_len);
-                log("animation: climbing loop " + narrow(A.climb->GetPathName()) + buf);
-            }
-            else
-                log("animation: no climbing loop for " + narrow(sk_name) + " in the mod's pak; using the parkour pose");
-        }
         std::wstring lname = lower(sk_name);
         size_t cut = lname.find(STR("_mesh"));
         if (cut == std::wstring::npos) cut = lname.find(STR("_skeleton"));
@@ -1370,7 +1117,7 @@ namespace
 
 
     // Debug: write the character's skeleton (bones, parents, reference pose) to Mods/FreeClimb/skeletons/<skeleton>.json,
-    // once per skeleton, for building retargeted animations outside the game.
+    // once per skeleton, for building the pak outside the game.
     auto mod_dir() -> std::wstring
     {
         HMODULE self{};
@@ -1487,147 +1234,6 @@ namespace
     auto anim_pose(Frame& f, double dt, double moving) -> void
     {
         find_climb_anim(f, dt);
-        if (A.climb && A.climb_len > 0 && CFG(Gait) != 0 && K.inst && K.time_var >= 0 && K.weight_var >= 0)
-        {
-            // Procedural gait: the climbing animation only gives the posture, held on one frame; the hands and
-            // feet are placed by ik_climb.
-            if (A.montage && A.playing == A.climb) anim_stop(f, 0.2);
-            // The torso, hips and head follow the climbing loop, run by the distance climbed (backwards going
-            // down) so the body sways and shifts as it goes; the hands and feet stay on the gait's holds.
-            V3 n = norm(C.normal);
-            V3 d = A.have_prev ? f.loc - A.prev_loc : V3{};
-            V3 along = d - n * dot(d, n);
-            double dist = len(along);
-            if (dist > 60) dist = 0;
-            V3 wall_up = norm(V3{0, 0, 1} - n * n.z);
-            double sign = dot(along, wall_up) < -0.3 * dist ? -1.0 : 1.0;
-            A.prev_loc = f.loc;
-            A.have_prev = true;
-            // Only a little: the posture frame, drifting a short way either side of it once per stride (a small
-            // hip shift and rise as a leg pushes), not the loop's own full, fast sway.
-            if (std::hypot(f.fwd, f.right) > 0.1)
-                A.body_phase += sign * dist / std::max(10.0, CFG(GaitStride)) * kPi * CFG(GaitBodyRate);
-            A.cycle = g_gait_pose_time + std::sin(A.body_phase) * CFG(GaitBodySway);
-            A.cycle = std::fmod(A.cycle, A.climb_len);
-            if (A.cycle < 0) A.cycle += A.climb_len;
-            A.side_w = 0;
-            ik_var(K.time_var, A.cycle);
-            ik_var(K.side_weight_var, 0.0);
-            return;
-        }
-        if (A.climb && A.climb_len > 0)
-        {
-            // Run the loop with the movement: forward with climbing up or sideways, backwards climbing down,
-            // held where it is when still.
-            double dir = std::abs(f.fwd) >= std::abs(f.right) ? f.fwd : std::abs(f.right);
-            double advance = dt * dir * CFG(ClimbAnimRate);
-            bool shimmies = K.side_time_var >= 0 && K.side_weight_var >= 0 && K.side_dir_var >= 0 && g_side_len[0] > 0 &&
-                            g_side_len[1] > 0 && g_side_push[0] > 1 && g_side_push[1] > 1;
-            double side_advance = 0;
-            if (std::hypot(f.fwd, f.right) < 0.1) advance = 0;   // hanging still: hold the pose (ignore wall-snap jitter)
-            else if (g_push_speed > 1)
-            {
-                // Advance by the distance the body really moved along the wall, at the speed the animation's
-                // gripping hands and feet push it: planted limbs then stay put while the body moves past them.
-                // Up and down runs the climbing loop; sideways runs the shimmy.
-                V3 n = norm(C.normal);
-                V3 d = A.have_prev ? f.loc - A.prev_loc : V3{};
-                V3 along = d - n * dot(d, n);
-                double dist = std::sqrt(dot(along, along));
-                if (dist > 60) dist = along.x = along.y = along.z = 0;   // teleport / mantle: not climbing distance
-                V3 wall_up = norm(V3{0, 0, 1} - n * n.z);
-                {
-                    // along the (rolled) body's own up
-                    double r = g_roll * kPi / 180.0;
-                    wall_up = wall_up * std::cos(r) + norm(cross(n, wall_up)) * std::sin(r);
-                }
-                double up = dot(along, wall_up);
-                if (shimmies)
-                {
-                    double lat = std::sqrt(std::max(0.0, dist * dist - up * up));
-                    advance = up / g_push_speed * CFG(ClimbAnimRate);
-                    side_advance = lat / std::max(10.0, CFG(ShimmyStride)) * g_side_len[A.side_dir > 0.5 ? 1 : 0];
-                }
-                else
-                {
-                    double sign = up < -0.3 * dist ? -1.0 : 1.0;
-                    advance = sign * dist / g_push_speed * CFG(ClimbAnimRate);
-                }
-            }
-            {
-                // Roll: the body's up points the way it climbs (down: away from it, the loop runs backwards).
-                // Upright when shimmying or still.
-                double target = 0;
-                if (CFG(DiagRoll) > 0 && std::hypot(f.fwd, f.right) > 0.1 && A.side_target < 0.5)
-                {
-                    double a = std::atan2(f.right * (f.fwd < 0 ? -1.0 : 1.0), std::abs(f.fwd)) * 180.0 / kPi;
-                    target = std::clamp(a, -CFG(DiagRoll), CFG(DiagRoll));
-                }
-                g_roll += (target - g_roll) * (1.0 - std::exp(-dt * CFG(DiagRollRate)));
-            }
-            if (shimmies)
-            {
-                // Which of the two: by how much of the input is sideways, and which way. Kept when still.
-                double mag = std::abs(f.fwd) + std::abs(f.right);
-                if (mag > 0.1)
-                {
-                    // One or the other, never a mix: the two gaits put hands and feet in different places, and an
-                    // in-between pose stretches the limbs. Diagonals use whichever is closer (with some hysteresis).
-                    double want = A.side_w > 0.5 ? 1.0 : 0.0;
-                    if (CFG(DiagRoll) > 0)
-                    {
-                        // Diagonals: the vertical climb, with the whole body rolled toward the way it goes.
-                        // Only nearly sideways input shimmies.
-                        if (std::abs(f.right) > std::abs(f.fwd) * 2.4) want = 1;
-                        else if (std::abs(f.right) < std::abs(f.fwd) * 1.9) want = 0;
-                    }
-                    else if (std::abs(f.right) > std::abs(f.fwd) * 1.25) want = 1;
-                    else if (std::abs(f.fwd) > std::abs(f.right) * 0.8) want = 0;
-                    if (want != A.side_target) A.side_target = want;
-                    A.side_w += (A.side_target - A.side_w) * (1.0 - std::exp(-dt * 12.0));
-                    if (std::abs(f.right) > 0.1)
-                        A.side_dir += ((f.right > 0 ? 1.0 : 0.0) - A.side_dir) * (1.0 - std::exp(-dt * 10.0));
-                }
-                // One loop per ShimmyStride, in step with the hands (ik_climb places them by the same distance,
-                // K.side_b): run by its own feet instead, the body cycled about twice for each step of the hands.
-                double len = g_side_len[A.side_dir > 0.5 ? 1 : 0], d = A.side_dir > 0.5 ? 1.0 : -1.0;
-                double want = d * K.side_b / std::max(10.0, CFG(ShimmyStride)) - CFG(ShimmyPhase);
-                double off = want - A.side_cycle / len;
-                off -= std::floor(off + 0.5);   // the short way round, -0.5..0.5 of a loop
-                // Eased (a change of direction moves the phase), at once while the shimmy isn't showing yet
-                A.side_cycle += side_advance + off * len * (A.side_w < 0.05 ? 1.0 : 1.0 - std::exp(-dt * 10.0));
-                A.side_cycle = std::fmod(A.side_cycle, len);
-                if (A.side_cycle < 0) A.side_cycle += len;
-            }
-            else
-                A.side_w = 0;
-            A.prev_loc = f.loc;
-            A.have_prev = true;
-            A.cycle = std::fmod(A.cycle + advance, A.climb_len);
-            if (A.cycle < 0) A.cycle += A.climb_len;
-            if (K.inst && K.time_var >= 0 && K.weight_var >= 0)
-            {
-                // The IK blueprint plays it (blended in by ClimbWeight): nothing in the game can interrupt that.
-                if (A.montage && A.playing == A.climb) anim_stop(f, 0.2);
-                ik_var(K.time_var, A.cycle);
-                ik_var(K.side_time_var, A.side_cycle);
-                ik_var(K.side_weight_var, A.side_w * A.side_w * (3 - 2 * A.side_w));
-                ik_var(K.side_dir_var, A.side_dir);
-                return;
-            }
-            if (!anim_playing(f) || A.playing != A.climb)
-            {
-                if ((A.replay -= dt) > 0) return;
-                A.replay = 0.5;
-                anim_play(f, A.cycle, 0.0, 0.2, A.climb);
-                return;
-            }
-            Call c(G.montage_set_position);
-            c.p<UObject*>(STR("Montage")) = A.montage;
-            c.p<float>(STR("NewPosition")) = static_cast<float>(A.cycle);
-            c.run(A.ai);
-            return;
-        }
         if (!A.seq || A.length <= 0) return;
         double t = std::clamp(CFG(PoseTime), 0.0, 1.0) * A.length;
         A.phase += dt * moving * CFG(PoseRate) * 2 * kPi;
@@ -1982,12 +1588,7 @@ namespace
         }
     }
 
-    // cm/s up the wall: the character's own climbing animation at ClimbTempo, so it plays at the same pace for
-    // short and tall characters
-    auto climb_speed() -> double
-    {
-        return CFG(ClimbTempo) > 0 && g_push_speed > 1 ? CFG(ClimbTempo) * g_push_speed : CFG(ClimbSpeed);
-    }
+    auto climb_speed() -> double { return CFG(ClimbSpeed); }
 
     auto climb_tick(Frame& f, double dt) -> void
     {
@@ -2188,98 +1789,6 @@ namespace
         C.prev_drop = drop;
     }
 
-    // ------------------------------------------------------------------ climbing IK
-    // Each climbing animation ships with its limb paths (tools/anim/retarget_blender.py writes them per skeleton):
-    // where the hands, feet, elbows and knees are in component space at every frame. At the loop's current time the
-    // mod puts each hand and foot's animated spot in the world, traces along the wall normal for the rock near it,
-    // and sets that as the IK target (elbows and knees aimed out from the wall). With no rock in reach the limb
-    // keeps its animated spot.
-    constexpr int kLimbCols = 10;
-    struct LimbTable
-    {
-        double fps = 0;
-        int frames = 0;
-        std::vector<V3> rows;   // frames x kLimbCols: hand_l hand_r foot_l foot_r lowerarm_l lowerarm_r calf_l calf_r
-                                //                  thigh_l thigh_r
-        double leg = 0;         // cm hip to foot with the leg straight (thigh + shin), the shorter leg
-        std::vector<uint8_t> contact;   // frames x 4: the limb is gripping (moving against the direction of travel)
-        double push = 0;        // cm/s the gripping limbs move (= how fast the body travels at playback rate 1)
-        double length = 0;      // s
-        double pose_time = 0;   // s: the frame held as the procedural gait's posture (hands level, feet level)
-        bool loaded = false;
-    };
-    std::unordered_map<std::wstring, LimbTable> g_limb_tables;
-
-    // travel: the direction the animation carries the body, in its component space (the climb: +Z; the shimmies:
-    // the mesh's right is -X)
-    auto limb_table(const std::wstring& skeleton, const wchar_t* anim = L"FC_ClimbUp", V3 travel = V3{0, 0, 1}) -> LimbTable*
-    {
-        LimbTable& t = g_limb_tables[skeleton + L"/" + anim];
-        if (t.loaded) return t.frames > 0 ? &t : nullptr;
-        t.loaded = true;
-        std::wstring path = mod_dir() + L"\\limbs\\" + skeleton + L"\\" + anim + L".txt";
-        FILE* fh = _wfopen(path.c_str(), L"r");
-        if (!fh)
-        {
-            log("ik: no limb paths for " + narrow(skeleton) + " (" + narrow(path) + ")");
-            return nullptr;
-        }
-        int frames = 0;
-        if (fscanf(fh, "%lf %d", &t.fps, &frames) == 2 && frames > 1 && t.fps > 0)
-        {
-            int c;
-            while ((c = fgetc(fh)) != '\n' && c != EOF) {}
-            t.rows.resize(static_cast<size_t>(frames) * kLimbCols);
-            int n = 0;
-            for (auto& v : t.rows)
-                n += fscanf(fh, "%lf %lf %lf", &v.x, &v.y, &v.z) == 3;
-            if (n == frames * kLimbCols) t.frames = frames;
-        }
-        fclose(fh);
-        if (t.frames)
-        {
-            std::vector<double> down;
-            std::vector<double> vz(static_cast<size_t>(t.frames) * 4);
-            for (int fr = 0; fr < t.frames; ++fr)
-                for (int l = 0; l < 4; ++l)
-                {
-                    int a = std::min(fr, t.frames - 2);
-                    double v = dot(t.rows[(a + 1) * kLimbCols + l] - t.rows[a * kLimbCols + l], travel) * t.fps;
-                    vz[fr * 4 + l] = v;
-                    if (v < 0) down.push_back(-v);
-                }
-            if (!down.empty())
-            {
-                std::nth_element(down.begin(), down.begin() + down.size() / 2, down.end());
-                t.push = down[down.size() / 2];
-            }
-            t.contact.resize(vz.size());
-            for (size_t i = 0; i < vz.size(); ++i) t.contact[i] = vz[i] < -0.25 * t.push;
-            t.length = (t.frames - 1) / t.fps;
-            double best = 1e18;
-            for (int fr = 0; fr < t.frames; ++fr)
-            {
-                const V3* r = &t.rows[static_cast<size_t>(fr) * kLimbCols];
-                // hands and feet at even heights, and the hips close to the wall (y is toward it): a braced loop
-                // leans far back at times, which makes a stiff, straight-armed hang
-                double lean = (r[0].y + r[1].y) * 0.5 - (r[8].y + r[9].y) * 0.5;
-                double e = (std::abs(r[0].z - r[1].z) + std::abs(r[2].z - r[3].z)) * 0.3 + lean * 2.0;
-                if (e < best) { best = e; t.pose_time = fr / t.fps; }
-            }
-            t.leg = 1e9;
-            for (int side = 0; side < 2; ++side)
-            {
-                const V3& foot = t.rows[2 + side];
-                const V3& knee = t.rows[6 + side];
-                const V3& hip = t.rows[8 + side];
-                t.leg = std::min(t.leg, len(knee - hip) + len(foot - knee));
-            }
-        }
-        log("ik: limb paths for " + narrow(skeleton) + " " + narrow(anim) + (t.frames ? ": " + std::to_string(t.frames) + " frames, push " +
-                                                     std::to_string(static_cast<int>(t.push)) + " cm/s" : ": unreadable"));
-        return t.frames > 0 ? &t : nullptr;
-    }
-
     struct XForm
     {
         double qx, qy, qz, qw, tx, ty, tz, pad0, sx, sy, sz, pad1;
@@ -2291,520 +1800,6 @@ namespace
             return {r.x + tx, r.y + ty, r.z + tz};
         }
     };
-
-    auto ik_climb(Frame& f, double dt) -> void
-    {
-        if (!K.inst || CFG(IK) == 0 || CFG(IKTest) != 0) return;
-        LimbTable* table = limb_table(K.skeleton);
-        g_push_speed = table ? table->push : 0;
-        if (table) g_gait_pose_time = CFG(GaitPoseTime) >= 0 ? std::min(CFG(GaitPoseTime), table->length) : table->pose_time;
-        LimbTable* shim[2] = {limb_table(K.skeleton, L"FC_ShimmyL", V3{1, 0, 0}), limb_table(K.skeleton, L"FC_ShimmyR", V3{-1, 0, 0})};
-        for (int i = 0; i < 2; ++i)
-        {
-            g_side_push[i] = shim[i] ? shim[i]->push : 0;
-            g_side_len[i] = shim[i] ? shim[i]->length : 0;
-        }
-        bool sides = shim[0] && shim[1] && K.side_weight_var >= 0;
-        bool own_anim = K.time_var >= 0 && K.weight_var >= 0;
-        bool active = C.state == State::Climbing && table && A.climb && A.climb_len > 0 && (own_anim || A.playing == A.climb);
-        K.weight = std::clamp(K.weight + (active ? 4.0 : -6.0) * dt, 0.0, 1.0);
-        ik_var(K.weight_var, K.weight * K.weight * (3 - 2 * K.weight));
-        if (K.weight <= 0)
-        {
-            ik_off();
-            for (auto& h : K.have_target) h = false;
-            for (auto& l : K.locked) l = false;
-            for (auto& j : K.have_joint) j = false;
-            K.have_prev = false;
-            for (auto& h : K.have_hold) h = false;
-            for (auto& b : K.have_base) b = false;
-            for (auto& w : K.swing) w = -1;
-            K.last_step = -1;
-            K.vel = V3{};
-            K.have_gait_prev = false;
-            return;
-        }
-        if (active)
-        {
-            UObject* comp = at<UObject*>(f.ch, G.char_mesh);
-            Call c(G.comp_to_world);
-            c.run(comp);
-            XForm xf = c.p<XForm>(STR("ReturnValue"));
-            // A limb's spot (component space) and grip at time t of a table
-            struct Sample
-            {
-                const LimbTable* t;
-                int i0, i1;
-                double k;
-                auto at(int limb) const -> V3
-                {
-                    const V3& a = t->rows[i0 * kLimbCols + limb];
-                    const V3& b = t->rows[i1 * kLimbCols + limb];
-                    return a + (b - a) * k;
-                }
-                auto grip(int limb) const -> bool { return t->contact[(k < 0.5 ? i0 : i1) * 4 + limb] != 0; }
-            };
-            auto sample = [](const LimbTable* t, double time) {
-                double ft = std::fmod(std::max(0.0, time) / std::max(t->length, 1e-3), 1.0) * (t->frames - 1);
-                int i0 = std::clamp(static_cast<int>(ft), 0, t->frames - 1);
-                return Sample{t, i0, std::min(i0 + 1, t->frames - 1), ft - i0};
-            };
-            Sample up = sample(table, A.cycle);
-            // The feet run FootLead seconds ahead of the arms (in the way the loop plays): a foot steps up first,
-            // then its leg straightens while the opposite hand reaches (the animation steps and reaches at once).
-            if (std::abs(f.fwd) > 0.1) K.play_dir = f.fwd < 0 ? -1.0 : 1.0;   // down plays the loop backwards
-            double lead_t = A.cycle + CFG(FootLead) * K.play_dir;
-            lead_t = std::fmod(lead_t, std::max(table->length, 1e-3));
-            if (lead_t < 0) lead_t += table->length;
-            Sample upf = sample(table, lead_t);
-            double sw = sides ? A.side_w * A.side_w * (3 - 2 * A.side_w) : 0.0;
-            Sample sl = sides ? sample(shim[0], A.side_cycle) : up, sr = sides ? sample(shim[1], A.side_cycle) : up;
-            auto row = [&](int limb) {
-                V3 side_pose = sl.at(limb) + (sr.at(limb) - sl.at(limb)) * A.side_dir;
-                const Sample& u = limb == FootL || limb == FootR || limb == 6 || limb == 7 ? upf : up;
-                V3 v = u.at(limb) + (side_pose - u.at(limb)) * sw;
-                return xf.apply(v);
-            };
-            int i0 = 0, i1 = 0;   // (unused below: grips come from the samples)
-            double k = 0;
-            (void)i0; (void)i1; (void)k;
-            V3 n = norm(C.normal);
-            V3 wall_up = norm(V3{0, 0, 1} - n * n.z);
-            V3 side = norm(cross(n, wall_up));
-            {
-                double r = g_roll * kPi / 180.0;
-                V3 u = wall_up * std::cos(r) + side * std::sin(r);
-                side = side * std::cos(r) - wall_up * std::sin(r);
-                wall_up = u;
-            }
-            // sideways distance travelled along the wall (summed per frame: the world position projected on a
-            // turning wall direction jumps by metres far from the origin, and the shimmy steps would jump with it)
-            if (K.have_prev) K.side_b += dot(f.loc - K.prev_loc, side);
-            K.prev_loc = f.loc;
-            K.have_prev = true;
-            V3 centre{xf.tx, xf.ty, xf.tz};
-            double smooth = 1.0 - std::exp(-dt * 25.0);
-            // Shimmying: the hands go hand over hand on fixed holds along the wall. The leading hand reaches a stride
-            // ahead while the body moves the first half; then the trailing hand comes over to meet it.
-            V3 shimmy_hand[2], shimmy_foot[2];
-            bool foot_swing[2]{};
-            if (sw > 0)
-            {
-                double d = A.side_dir > 0.5 ? 1.0 : -1.0;   // +1: to the character's right
-                double S = std::max(10.0, CFG(ShimmyStride)), w = CFG(ShimmyHandGap);
-                double b = K.side_b, u = d * b;
-                double kk = std::floor(u / S), p = u / S - kk;
-                auto ease = [](double x) { x = std::clamp(x, 0.0, 1.0); return x * x * (3 - 2 * x); };
-                // The leading hand gets there early (in the first 40% of the step), so the arms open wide.
-                double lead = p < 0.4 ? (kk + ease(p / 0.4)) * S + w / 2 : (kk + 1) * S + w / 2;
-                double trail = p < 0.5 ? kk * S - w / 2 : (kk + ease(p * 2 - 1)) * S - w / 2;
-                double lift_lead = p < 0.4 ? std::sin(kPi * p / 0.4) : 0, lift_trail = p >= 0.5 ? std::sin(kPi * (p * 2 - 1)) : 0;
-                // height: the shimmy's own (average of both hands over its loop)
-                double h = 0;
-                for (int i = 0; i < 2; ++i)
-                {
-                    LimbTable* t = shim[i];
-                    for (int fr = 0; fr < t->frames; ++fr) h += (t->rows[fr * kLimbCols + HandL].z + t->rows[fr * kLimbCols + HandR].z) * 0.5;
-                }
-                h /= shim[0]->frames + shim[1]->frames;
-                V3 base = xf.apply(V3{0, 0, h});
-                base = base - side * dot(base - f.loc, side);   // the body's line, at hand height
-                // which hand leads: the one on the travel side
-                bool right_is_l = dot(row(HandL) - row(HandR), side) > 0;
-                int lead_hand = (d > 0) == right_is_l ? HandL : HandR;
-                int trail_hand = lead_hand == HandL ? HandR : HandL;
-                shimmy_hand[lead_hand] = base + side * (d * lead - b) + n * (8.0 * lift_lead) + wall_up * (5.0 * lift_lead);
-                shimmy_hand[trail_hand] = base + side * (d * trail - b) + n * (8.0 * lift_trail) + wall_up * (5.0 * lift_trail);
-
-                // Feet the same way, on their own holds, so a planted foot is never left behind as the body moves on
-                // (the shimmy animation's feet don't keep pace with the body). Each foot follows its own hand, as a
-                // climber traverses: leading hand, leading foot (the body opens wide), trailing hand, trailing foot
-                // (it gathers again).
-                auto step = [&](double a, double z) { return p < a ? 0.0 : p >= z ? 1.0 : ease((p - a) / (z - a)); };
-                // Holds placed so the feet are ShimmyFootGap apart when gathered and that plus a stride when wide
-                // (the braced shimmy's own feet: 37..95 cm apart), centred under the body over a step.
-                double g = CFG(ShimmyFootGap) / S;
-                double flead = (kk + (0.15 + g) * 0.5 + step(0.15, 0.55)) * S;
-                double ftrail = (kk + (0.15 - g) * 0.5 + step(0.6, 1.0)) * S;
-                double fh = 0;
-                for (int i = 0; i < 2; ++i)
-                {
-                    LimbTable* t = shim[i];
-                    for (int fr = 0; fr < t->frames; ++fr) fh += (t->rows[fr * kLimbCols + FootL].z + t->rows[fr * kLimbCols + FootR].z) * 0.5;
-                }
-                fh /= shim[0]->frames + shim[1]->frames;
-                V3 fbase = xf.apply(V3{0, 0, fh});
-                fbase = fbase - side * dot(fbase - f.loc, side);
-                bool right_is_fl = dot(row(FootL) - row(FootR), side) > 0;
-                int lead_foot = (d > 0) == right_is_fl ? 0 : 1;   // 0: foot_l
-                int trail_foot = 1 - lead_foot;
-                shimmy_foot[lead_foot] = fbase + side * (d * flead - b);
-                shimmy_foot[trail_foot] = fbase + side * (d * ftrail - b);
-                foot_swing[lead_foot] = p >= 0.15 && p < 0.55;
-                foot_swing[trail_foot] = p >= 0.6;
-            }
-            bool gait = CFG(Gait) != 0;
-            V3 gait_want[LimbCount];
-            if (gait)
-            {
-                // Body velocity along the wall (smoothed), from the real movement
-                V3 d = f.loc - K.gait_prev;
-                if (!K.have_gait_prev || len(d) > 60) d = V3{};
-                K.gait_prev = f.loc;
-                K.have_gait_prev = true;
-                d = d - n * dot(d, n);
-                V3 v = dt > 1e-4 ? d * (1.0 / dt) : V3{};
-                K.vel = K.vel + (v - K.vel) * (1.0 - std::exp(-dt * 8.0));
-                double speed = len(K.vel);
-                bool moving = speed > 10.0 && std::hypot(f.fwd, f.right) > 0.1;
-                V3 dir = moving ? K.vel * (1.0 / speed) : V3{};
-                double scale = table->leg > 10 && table->leg < 1e8 ? table->leg / 100.0 : 1.0;
-                double S = CFG(GaitStride) * scale;
-
-                // Home spots: the posture frame's hands and feet (not the running loop's: they'd wander), hands
-                // shoulder-width apart, feet raised and apart
-                Sample pose = sample(table, g_gait_pose_time);
-                V3 home[LimbCount];
-                // (GaitSymmetric: both hands at their average height, both feet at theirs; the frame itself may
-                // hold one foot at the hip and the other far below, and the gait would keep that forever)
-                double avg_up[2] = {0, 0};
-                for (int l = 0; l < LimbCount; ++l) avg_up[l < FootL ? 0 : 1] += dot(xf.apply(pose.at(l)) - centre, wall_up) * 0.5;
-                for (int l = 0; l < LimbCount; ++l)
-                {
-                    V3 spot = xf.apply(pose.at(l));
-                    if (CFG(GaitSymmetric) != 0)
-                        spot = spot + wall_up * (avg_up[l < FootL ? 0 : 1] - dot(spot - centre, wall_up));
-                    double lat = dot(spot - centre, side);
-                    double sgn = lat < 0 ? -1.0 : 1.0;
-                    if (l < FootL)
-                        spot = spot + side * ((sgn * CFG(IKHandSpread) - lat) * CFG(IKHandNarrow));
-                    else
-                        spot = spot + wall_up * CFG(IKFootLift) + side * (sgn * CFG(GaitFootGap) * 0.5 - lat);
-                    home[l] = spot;
-                }
-                // A spot on the rock for a limb (feet: searched from the wall's surface)
-                auto snap = [&](int l, V3 p) -> V3 {
-                    double gap = l < FootL ? CFG(IKHandGap) : CFG(IKFootGap);
-                    V3 wall_pt = f.loc - n * (f.radius + CFG(WallGap));
-                    V3 q = l < FootL ? p : p - n * dot(p - wall_pt, n);
-                    Hit h = trace(f.ch, q + n * CFG(IKReach), q - n * CFG(IKReach));
-                    return h.hit && dot(h.normal, n) > 0.2 ? h.point + h.normal * gap : (l < FootL ? p : q + n * gap);
-                };
-                // Where a limb wants its hold: its home, half a stride ahead in the direction of travel
-                // (four limbs step in turn while the body covers ~3/4 of a stride: each step is a quarter of that)
-                // (a hand and a foot may overlap, so each step can take longer)
-                double step_time = std::clamp(CFG(GaitStepTime) * S / std::max(speed, 1.0), 0.2, 0.55);
-                auto ideal = [&](int l) { return home[l] + dir * (S * 0.5); };
-                for (int l = 0; l < LimbCount; ++l)
-                    if (!K.have_hold[l]) { K.hold[l] = snap(l, ideal(l)); K.have_hold[l] = true; K.swing[l] = -1; }
-
-                // Reach: each limb's root (shoulder, hip) and length, from the posed mesh. A planted limb that is
-                // nearly out of reach steps now (rather than being dragged off its hold), and a new hold is kept
-                // within reach of where the root will be when it lands.
-                V3 root[LimbCount];
-                double reach[LimbCount];
-                bool have_reach = false;
-                if (UObject* mesh = at<UObject*>(f.ch, G.char_mesh))
-                {
-                    static const wchar_t* chain[LimbCount][3] = {{L"upperarm_l", L"lowerarm_l", L"hand_l"},
-                        {L"upperarm_r", L"lowerarm_r", L"hand_r"}, {L"thigh_l", L"calf_l", L"foot_l"}, {L"thigh_r", L"calf_r", L"foot_r"}};
-                    auto bone = [&](const wchar_t* b) {
-                        Call c(G.socket_location);
-                        c.p<FName>(STR("InSocketName")) = FName(b, FNAME_Add);
-                        c.run(mesh);
-                        return c.p<V3>(STR("ReturnValue"));
-                    };
-                    have_reach = true;
-                    for (int l = 0; l < LimbCount; ++l)
-                    {
-                        V3 a = bone(chain[l][0]), b = bone(chain[l][1]), c = bone(chain[l][2]);
-                        root[l] = a;
-                        reach[l] = len(b - a) + len(c - b);
-                        if (reach[l] < 20) have_reach = false;
-                    }
-                }
-                double reach_max[LimbCount] = {CFG(GaitHandReach), CFG(GaitHandReach), CFG(GaitFootReach), CFG(GaitFootReach)};
-                auto strain = [&](int l, V3 p, V3 r) { return have_reach ? len(p - r) / reach[l] : 0.0; };
-                auto within = [&](int l, V3 p, V3 r) {
-                    if (!have_reach) return p;
-                    double lim = reach[l] * reach_max[l] * 0.85;
-                    V3 off = p - r;
-                    double dd = len(off);
-                    return dd > lim ? r + off * (lim / dd) : p;
-                };
-
-                // Advance steps in progress
-                // A new step may start when nothing moves, or when one limb is past halfway and the new one is of the
-                // other kind (a hand and a foot overlap, as climbers do)
-                int moving_n = 0, moving_l = -1;
-                for (int l = 0; l < LimbCount; ++l)
-                {
-                    if (K.swing[l] < 0) continue;
-                    K.swing[l] += dt / std::max(K.swing_len[l], 0.05);
-                    if (K.swing[l] >= 1) K.swing[l] = -1;
-                    else { ++moving_n; moving_l = l; }
-                }
-                bool busy = moving_n > 1 || (moving_n == 1 && K.swing[moving_l] < 0.5);
-                int urgent = -1;
-                double worst = 1.0;
-                for (int l = 0; l < LimbCount; ++l)
-                {
-                    if (K.swing[l] >= 0) continue;
-                    double st = strain(l, K.hold[l], root[l]) / std::max(0.3, reach_max[l]);
-                    if (st > worst) { worst = st; urgent = l; }
-                }
-                if (urgent >= 0 && moving_n < 2) busy = false;
-                // Start the next step: one limb at a time, the one furthest from where it wants to be (hands and
-                // feet alternating; on a tie, the limb on the side the body heads toward goes first)
-                if (!busy)
-                {
-                    double trigger = moving ? S * 0.75 : CFG(GaitSettle);
-                    int pick = urgent;
-                    double best = urgent >= 0 ? 1e9 : 0;
-                    for (int l = 0; l < LimbCount; ++l)
-                    {
-                        double e = len(ideal(l) - K.hold[l]);
-                        if (urgent >= 0 || e < trigger || K.swing[l] >= 0) continue;
-                        if (moving_n == 1 && (l < FootL) == (moving_l < FootL)) continue;
-                        double score = e + dot(home[l] - centre, dir) * 0.05;
-                        if (K.last_step >= 0 && (l < FootL) == (K.last_step < FootL)) score *= 0.7;
-                        if (score > best) { best = score; pick = l; }
-                    }
-                    if (pick >= 0)
-                    {
-                        K.from[pick] = K.hold[pick];
-                        K.swing_len[pick] = moving ? step_time : 0.25;
-                        // aim where it'll be wanted when it lands (the body keeps moving meanwhile)
-                        V3 lands = ideal(pick) + K.vel * K.swing_len[pick];
-                        lands = within(pick, lands, root[pick] + K.vel * K.swing_len[pick]);
-                        K.hold[pick] = snap(pick, lands);
-                        K.swing[pick] = 0;
-                        K.last_step = pick;
-                    }
-                }
-                for (int l = 0; l < LimbCount; ++l)
-                {
-                    if (K.swing[l] < 0) { gait_want[l] = K.hold[l]; continue; }
-                    double t = K.swing[l], e = t * t * t * (10 + t * (6 * t - 15));   // minimum-jerk easing
-                    double lift = std::sin(kPi * t) * (l < FootL ? CFG(GaitHandLift) : CFG(GaitFootLift));
-                    gait_want[l] = K.from[l] + (K.hold[l] - K.from[l]) * e + n * lift;
-                }
-            }
-            {
-                // Diagonal climbing (the vertical loop with some sideways drift): hands and feet reach toward the
-                // way the body is heading, not straight up.
-                double mag = std::hypot(f.fwd, f.right);
-                double want_d = mag > 0.1 && sw < 0.5 ? f.right / mag : 0.0;
-                K.diag += (want_d - K.diag) * (1.0 - std::exp(-dt * 6.0));
-            }
-            if ((sw >= 0.5) != K.was_side)
-            {
-                K.was_side = sw >= 0.5;
-                for (auto& t : K.loose) t = 0;
-            }
-            for (int l = 0; l < LimbCount; ++l)
-            {
-              if (gait)
-              {
-                K.target[l] = gait_want[l];
-                K.have_target[l] = true;
-              }
-              else
-              {
-                V3 spot = row(l);
-                {
-                    // Carry the target with the animation's own movement along the wall, so the smoothing below only
-                    // has the corrections to catch up with. Smoothing the whole reach left it behind, and hands and
-                    // feet took hold 10-25 cm short. (Shimmying hands and feet follow their own holds instead.)
-                    V3 moved = spot - K.base[l];
-                    moved = moved - n * dot(moved, n);
-                    if (K.have_base[l] && K.have_target[l] && !K.locked[l] && sw < 0.5 && len(moved) < 40)
-                        K.target[l] = K.target[l] + moved;
-                    K.base[l] = spot;
-                    K.have_base[l] = true;
-                }
-                if (sw > 0 && l < FootL) spot = spot + (shimmy_hand[l] - spot) * sw;
-                if (sw > 0 && l >= FootL) spot = spot + (shimmy_foot[l - FootL] - spot) * sw;
-                if (l < FootL)
-                {
-                    // Hands in line with the shoulders, not out wide.
-                    double lat = dot(spot - centre, side);
-                    double want_lat = (lat < 0 ? -1.0 : 1.0) * CFG(IKHandSpread);
-                    spot = spot + side * ((want_lat - lat) * CFG(IKHandNarrow) * (1 - sw));
-                }
-                else
-                {
-                    // Feet up under the hips and in toward the middle: bent legs, knees toward the rock.
-                    spot = spot + wall_up * (CFG(IKFootLift) * (1 - sw));
-                    spot = spot - side * (dot(spot - centre, side) * CFG(IKFootNarrow) * (1 - sw));
-                }
-                spot = spot + side * (K.diag * CFG(DiagReach) * (l < FootL ? 1.0 : 0.6));
-                double gap = l < FootL ? CFG(IKHandGap) : CFG(IKFootGap);
-                // (shimmying: the hands and feet keep their own holds above, so they're never pinned here)
-                bool grip = sw < 0.5 ? (l >= FootL ? upf.grip(l) : up.grip(l)) : (l < FootL ? false : !foot_swing[l - FootL]);
-                bool pin_ok = sw < 0.5;
-                V3 want = spot;
-                if (l >= FootL)
-                {
-                    // Feet always go to the rock: search from the wall's surface, not from where the animation holds
-                    // the foot (it can hang well out from the wall, past the search, and would float there). A foot
-                    // between holds lifts a little off the rock.
-                    V3 wall_pt = f.loc - n * (f.radius + CFG(WallGap));
-                    V3 on_wall = spot - n * dot(spot - wall_pt, n);
-                    Hit h = trace(f.ch, on_wall + n * CFG(IKReach), on_wall - n * CFG(IKReach));
-                    want = h.hit && dot(h.normal, n) > 0.2 ? h.point + h.normal * gap : on_wall + n * gap;
-                    if (!grip) want = want + n * CFG(IKFootLiftOff);
-                }
-                else
-                {
-                    Hit h = trace(f.ch, spot + n * CFG(IKReach), spot - n * CFG(IKReach));
-                    if (h.hit && dot(h.normal, n) > 0.2) want = h.point + h.normal * gap;
-                }
-                // Gripping phase: pin the limb where it took hold. Lifting (or drifting too far from where the
-                // animation has it, e.g. moving sideways) lets go; it then follows its animated spot to the next hold.
-                // (shimmying hands sit on fixed holds already: no pinning for them)
-                if (grip && K.locked[l])
-                {
-                    V3 off = K.lock_pos[l] - spot;
-                    // too far from where the animation has it, or drifted sideways (a diagonal climb): re-plant
-                    bool foot = l >= FootL;
-                    if (std::sqrt(dot(off, off)) > (foot ? CFG(IKFootSlip) : CFG(IKReach) * 1.5) ||
-                        std::abs(dot(off, side)) > (foot ? CFG(IKFootSlip) * 0.5 : CFG(IKSideSlip)))
-                        K.locked[l] = false;
-                }
-                if (grip && pin_ok && !K.locked[l])
-                {
-                    K.locked[l] = true;
-                    // where it is along the wall, but on the rock: a stepping foot is still IKFootLiftOff off it
-                    K.lock_pos[l] = K.have_target[l] ? K.target[l] + n * dot(want - K.target[l], n) : want;
-                }
-                if (!grip || !pin_ok) K.locked[l] = false;
-                if (K.locked[l]) want = K.lock_pos[l];
-                // A limb that just let go can be far from its animated spot (on a diagonal the body drifts sideways
-                // past a planted hand): gather speed into the reach instead of snapping across in a few frames.
-                K.loose[l] = K.locked[l] ? 0 : K.loose[l] + dt;
-                double pull = K.locked[l] ? smooth : 1.0 - std::exp(-dt * std::min(25.0, 5.0 + 100.0 * K.loose[l]));
-                K.target[l] = K.have_target[l] ? K.target[l] + (want - K.target[l]) * pull : want;
-                K.have_target[l] = true;
-              }
-                if (l >= FootL && table->leg > 10 && table->leg < 1e8)
-                {
-                    // Never a straight leg: keep the foot within IKLegMax of the leg's length from the hip (a planted
-                    // foot that ends up out of reach steps instead).
-                    // The foot slides along the rock toward the hip (not off it, toward the hip itself: that left
-                    // it dangling in the air): the reachable spots on the wall are a circle around the hip.
-                    V3 hip = row(l + 6);
-                    double max = table->leg * CFG(IKLegMax);
-                    if (len(K.target[l] - hip) > max)
-                    {
-                        double hd = dot(hip - K.target[l], n);   // the hip's height off the wall at the foot
-                        V3 centre_on_wall = hip - n * hd;
-                        double r = std::sqrt(std::max(0.0, max * max - hd * hd));
-                        V3 off = K.target[l] - centre_on_wall;
-                        double d = len(off);
-                        if (d > r && d > 1e-3) K.target[l] = centre_on_wall + off * (r / d);
-                        K.locked[l] = false;
-                    }
-                }
-                if (l < FootL && CFG(IKArmMax) > 0)
-                {
-                    // Never a straight arm: keep the hand within IKArmMax of the arm's length from the shoulder (a
-                    // pinned hand the body has moved away from, e.g. climbing down, lets go instead), sliding along
-                    // the rock like the feet.
-                    if (UObject* mesh = at<UObject*>(f.ch, G.char_mesh))
-                    {
-                        auto bone = [&](const wchar_t* b) {
-                            Call c(G.socket_location);
-                            c.p<FName>(STR("InSocketName")) = FName(b, FNAME_Add);
-                            c.run(mesh);
-                            return c.p<V3>(STR("ReturnValue"));
-                        };
-                        V3 sh = bone(l == HandL ? L"upperarm_l" : L"upperarm_r");
-                        V3 el = bone(l == HandL ? L"lowerarm_l" : L"lowerarm_r");
-                        V3 ha = bone(l == HandL ? L"hand_l" : L"hand_r");
-                        double arm = len(el - sh) + len(ha - el);
-                        double max = arm * CFG(IKArmMax);
-                        if (arm > 20 && len(K.target[l] - sh) > max)
-                        {
-                            double hd = dot(sh - K.target[l], n);
-                            V3 centre_on_wall = sh - n * hd;
-                            double r = std::sqrt(std::max(0.0, max * max - hd * hd));
-                            V3 off = K.target[l] - centre_on_wall;
-                            double d = len(off);
-                            if (d > r && d > 1e-3) K.target[l] = centre_on_wall + off * (r / d);
-                            K.locked[l] = false;
-                        }
-                    }
-                }
-                // Elbows point out from the wall; knees point at it, above the foot.
-                // Elbows hang down and out to their own side, close to the rock (a climber's elbows never point
-                // back away from the wall); knees point at the rock, above the foot.
-                double out = (l == HandL || l == FootL) ? 1.0 : -1.0;
-                if (dot(row(HandL) - row(HandR), side) < 0) out = -out;   // whichever way this mesh's left lies
-                // Knees: from where the animation has the knee, further toward the rock and a little out to the
-                // side. A knee only hinges forward; aiming it from the foot (as before) could put the aim point
-                // behind the leg when the foot was high, and fold the knee backwards.
-                // Knees: aimed where the animation has the knee (its natural bend), toward the rock and a little out
-                // to that leg's side.
-                V3 joint = l < FootL ? K.target[l] - wall_up * 45.0 + side * (out * CFG(IKElbowOut)) + n * 8.0
-                                     : row(l + 4) - n * CFG(IKKneeIn) + side * (out * CFG(IKKneeOut));
-                if (l >= FootL && CFG(KneeMode) == 1)
-                    // above the middle of the leg (up the wall), out to the side, barely toward the rock: a climber's
-                    // frog-legged knees, whether the foot is below the hip or up by it
-                    joint = (row(l + 6) + K.target[l]) * 0.5 + wall_up * 35.0 + side * (out * 20.0) - n * 5.0;
-                if (l >= FootL && CFG(KneeMode) == 3)
-                {
-                    // an explicit splay: from the middle of the leg, KneeSplay degrees out from straight at the
-                    // wall (0) toward straight out to that leg's side (90)
-                    // KneeSplay is preferred; open the knee wider (up to KneeSplayMax) only as far as needed to keep
-                    // it KneeClear cm off the rock. Where the knee lands for a pole direction is exact for two bones.
-                    V3 hip = row(l + 6), foot = K.target[l];
-                    double ta = len(row(l + 4) - hip), tb = len(row(l) - row(l + 4));
-                    V3 hf = foot - hip;
-                    double D = std::max(1.0, len(hf));
-                    V3 dh = hf * (1.0 / D);
-                    double x = std::clamp((ta * ta - tb * tb + D * D) / (2 * D), -ta, ta);
-                    double h = std::sqrt(std::max(0.0, ta * ta - x * x));
-                    if (!K.have_rock || K.rock_frame != g_frame)
-                    {
-                        Hit rk = trace(f.ch, f.loc, f.loc - n * 200);
-                        K.have_rock = rk.hit;
-                        K.rock_pt = rk.point;
-                        K.rock_frame = g_frame;
-                    }
-                    V3 aim{};
-                    for (double deg = CFG(KneeSplay); ; deg += 5)
-                    {
-                        double a = std::min(deg, CFG(KneeSplayMax)) * kPi / 180.0;
-                        aim = n * -std::cos(a) + side * (out * std::sin(a));
-                        V3 pp = aim - dh * dot(aim, dh);
-                        if (len(pp) < 1e-3) break;
-                        V3 knee = hip + dh * x + norm(pp) * h;
-                        if (!K.have_rock || dot(knee - K.rock_pt, n) >= CFG(KneeClear) || deg >= CFG(KneeSplayMax)) break;
-                    }
-                    joint = (hip + foot) * 0.5 + aim * 60.0;
-                }
-                double ease = 15.0;   // only takes the edge off frame-to-frame jumps (slower leaves the knee lagging)
-                K.joint[l] = K.have_joint[l] ? K.joint[l] + (joint - K.joint[l]) * (1.0 - std::exp(-dt * ease)) : joint;
-                K.have_joint[l] = true;
-                joint = K.joint[l];
-                double w = l >= FootL && CFG(KneeMode) == 2 ? 0.0 : K.weight;
-                if (l >= FootL && rig_set(static_cast<Limb>(l), w, K.target[l])) w = 0.0;   // the leg rig has the foot
-                ik_set(static_cast<Limb>(l), w, K.target[l], joint);
-            }
-        }
-        else
-        {
-            // blending out: keep the last targets, lower the weight
-            for (int l = 0; l < LimbCount; ++l)
-            {
-                if (!K.have_target[l]) continue;
-                // (the leg rig's feet too: left at full strength, they held on to the rock and then snapped free)
-                if (l >= FootL && CFG(KneeMode) != 2 && rig_set(static_cast<Limb>(l), K.weight, K.target[l])) continue;
-                if (K.limb[l].alpha >= 0) at<float>(K.inst, K.limb[l].alpha) = static_cast<float>(K.weight);
-            }
-        }
-    }
 
     // ------------------------------------------------------------------ hold-based climbing
 #include "hold_mode.h"
@@ -3352,12 +2347,6 @@ namespace
             H.inst = nullptr, H.alpha = 0, H.shown = false;
             return;
         }
-        if (K.driven || K.weight > 0)
-        {
-            ik_var(K.side_weight_var, 0.0);
-            K.driven = true, K.weight = 0;
-            ik_off();
-        }
         if (!H.shown || H.inst != K.inst) return;
         H.alpha = at_once ? 0 : std::max(0.0, H.alpha - dt / 0.22);
         float a = static_cast<float>(H.alpha * H.alpha * (3 - 2 * H.alpha));
@@ -3512,7 +2501,6 @@ namespace
         vault_tick(f);
         under_tick(f);
         ik_tick(f);
-        ik_climb(f, dt);
         hold_pose(f, dt);
         bench_record(f);
         film_camera(f, dt);

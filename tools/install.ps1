@@ -6,7 +6,7 @@ param(
   [string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\DragonSword  Awakening',
   [switch]$DebugKeys,
   [string]$BuildDir = (Join-Path $PSScriptRoot "..\native\build"),
-  # animation build output (tools\anim\build.ps1): the pak and the limb paths
+  # the pak built by tools\anim\build.ps1
   [string]$AnimDir = "$env:TEMP\claude\FreeClimbAnim"
 )
 $ErrorActionPreference = 'Stop'
@@ -43,19 +43,15 @@ $pak = Join-Path $AnimDir 'zz_FreeClimb-WindowsClient_P.pak'
 if (Test-Path $pak) {
   $paks = Join-Path $GameDir 'DS\Content\Paks'
   if (Get-Process DSClient-Win64-Shipping -ErrorAction SilentlyContinue) {
-    Write-Warning 'The game is running: close it, then run this again to install the animation pak'
+    Write-Warning 'The game is running: close it, then run this again to install the pak'
   } else {
     Copy-Item $pak $paks -Force
-    Write-Host "Installed the animation pak to $paks"
+    Write-Host "Installed the pak to $paks"
   }
-  $limbs = Join-Path $AnimDir 'limbs'
-  if (Test-Path $limbs) {
-    Remove-Item -Recurse -Force (Join-Path $dst 'limbs') -ErrorAction SilentlyContinue
-    Copy-Item $limbs (Join-Path $dst 'limbs') -Recurse
-    Write-Host 'Installed the limb paths'
-  }
+  # (left by versions before 0.87)
+  Remove-Item -Recurse -Force (Join-Path $dst 'limbs') -ErrorAction SilentlyContinue
 } else {
-  Write-Warning "No animation pak in $AnimDir (run tools\anim\build.ps1): climbing runs without animation"
+  Write-Warning "No animation pak in $AnimDir (run tools\anim\build.ps1): hands and feet aren't placed without it"
 }
 
 # The ready-made recording scenarios (tools\film\README.md). Scenes saved in the game stay.

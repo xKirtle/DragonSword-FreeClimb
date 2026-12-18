@@ -93,7 +93,6 @@ while you climb. Delete the file to go back to the normal values.
 | `SteepestClimbable` | 140 | degrees from level ground; 90 is vertical, more is an overhang |
 | `ClimbInvisible` | 0 | 1 also climbs invisible walls and the rough outlines around objects, as before v0.85 |
 | `GrabWhileBusy` | 0 | 1 also grabs walls while pushing or carrying an object, as before v0.86 |
-| `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
 | `ClothGravity` | 30000 | how strongly capes and coats hang down while climbing; 0 leaves them as the game has them |
 | `ClothCalm` | 0 | how quickly swinging cloth settles; 5 is calmer, 20 hardly swings |
 | `ClimbReplay` | 0 | 1 turns on keys to [record a climb and replay it](tools/film/README.md) with any character, for making videos |
@@ -128,10 +127,9 @@ Needs the game on Steam with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0
        cmake -B C:\fcb -S native -G "Visual Studio 17 2022" -A x64 -DRE_UE4SS_DIR=<RE-UE4SS checkout>
        cmake --build C:\fcb --config Game__Shipping__Win64 --target FreeClimbNative
 
-2. **The animation pak** gives the characters the blueprint that lets the mod pose their bones. Without it they climb
-   but aren't posed. `tools\anim\build.ps1` makes it with Blender and Unreal Engine 5.3 from the game's skeletons and a
-   few Mixamo animations. Neither is included here; [FINDINGS.md](FINDINGS.md#4-animation-pipeline) says how to get
-   them.
+2. **The pak** gives the characters the blueprint that lets the mod pose their bones. Without it they climb but
+   aren't posed. `tools\anim\build.ps1` makes it with Blender and Unreal Engine 5.3 from the game's skeletons, which
+   aren't included here; [FINDINGS.md](FINDINGS.md#4-animation-pipeline) says how to get them.
 3. **Install**, with the game closed:
 
        tools\install.ps1 -BuildDir C:\fcb

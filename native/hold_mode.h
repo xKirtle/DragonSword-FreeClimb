@@ -375,7 +375,6 @@ auto options() -> std::vector<Option>&
 {
     static std::vector<Option> all = [] {
         std::vector<Option> v;
-        v.push_back({"HoldClimbing", &setting("HoldClimbing"), 1, 0, 1, "Mode", "1 = hands and feet stay on their holds, 0 = the older climbing (v0.61). Counts from the next time you grab a wall"});
         hold::Params normal;
         for (auto& s : hold::SETTINGS) v.push_back({s.name, &(g_hold.*s.value), normal.*s.value, s.min, s.max, s.group, s.help});
         v.push_back({"ClimbInvisible", &setting("ClimbInvisible"), 0, 0, 1, "Wall", "0 = climb only what can be seen, 1 = also invisible walls and the rough outlines around objects, as before v0.85"});
