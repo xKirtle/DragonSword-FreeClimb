@@ -57,6 +57,18 @@
     const by = mix(Math.atan2(dot(from, z), Math.abs(dot(from, x))), Math.atan2(dot(to, z), Math.abs(dot(to, x))), k);
     return add(mul(x, Math.cos(by)), mul(z, Math.sin(by)));
   }
+  // A jump that would go on over the top of the rock lands where the move over the top begins, the hands on the edge: the
+  // climber gets there as it would climbing, from CLIMB_IN leg lengths below (put down any nearer, its hands would be laid well
+  // in on the level rock and the body pulled flat against the wall). One step of that. 1: on its way; 0: there, and going over;
+  // -1: it doesn't go over there (too narrow to stand on, say). rim: where the level rock begins
+  const CLIMB_IN = 1.3;
+  function climbIn(c, st, rim) {
+    if (c.top) return 0;
+    if (st.step >= 90 || c.toWorld([c.Q[0], c.Q[1], c.ride])[1] > rim[1] - 0.2 * c.G) return -1;
+    c.update(1 / 30, [0, 1]); st.step++;
+    return c.top ? 0 : 1;
+  }
+
   // A climbing jump from one body to another, further along the rock: it crouches (the hips down until the arms are straight,
   // the feet stepping up under them), pushes off with the feet while the hands let go and reach, flies, catches on short of the
   // place with the arms long, and pulls itself up to it while the feet go on. Caught on an overhang, it swings out under its
@@ -346,20 +358,31 @@
     const up = Math.max(stick[1], 0.6), size = Math.hypot(up, stick[0]);
     const far = leapFar(stick[0], up, JUMP.side * JUMP.far * c.G, JUMP.up * JUMP.far * c.G), from = bodyOf(c);
     const path = c.wall.walk(c.wall.onto(from.carrier), c.dirW([stick[0] / size, up / size, 0]), far);
-    let good = 0;
+    let good = 0, tops = false;
     for (let i = 1; i < path.length; i++) {
       const q = path[i], slope = Math.acos(clamp(q.n[1], -1, 1)) / RAD;
-      if (q.n[1] > 0.7 || slope > c.P.steepest - 4) break;      // ground to walk on, or too steep to hold
+      if (q.n[1] > 0.7 || slope > c.P.steepest - 4) { tops = q.n[1] > 0.7; break; }      // ground to walk on, or too steep to hold
       good = i;
     }
     if (good * 4 < 0.35 * c.A) return null;
-    const next = new Climber(c.rig, c.P);
-    next.reset(path[good].p);
-    const way = sub(path[good].p, path[0].p), st = { step: 0 };
-    while (settleIn(next, st));
+    const next = new Climber(c.rig, c.P), way = sub(path[good].p, path[0].p), st = { step: 0 };
+    if (tops) {
+      // (from below where it is now, if it is nearer the top than that)
+      const back = Math.round((CLIMB_IN * c.G) / 4) - good;
+      let low = path[Math.max(0, -back)].p;
+      if (back > 0) for (const q of c.wall.walk(path[0].p, c.dirW([0, -1, 0]), back * 4).slice(1)) { if (q.n[1] > 0.7) break; low = q.p; }
+      next.reset(low);
+      let going;
+      while ((going = climbIn(next, st, path[good + 1].p)) > 0);
+      tops = going === 0;
+    }
+    if (!tops) {
+      next.reset(path[good].p); st.step = 0;
+      while (settleIn(next, st));
+    }
     const leap = new Leap(from, bodyOf(next), way, c.rig, c.wall);
     while (leap.more());
-    return { next, leap, t: 0, s: 0, wall: c.wall.key };
+    return { next, leap, t: 0, s: 0, wall: c.wall.key, steps: st.step };
   }
   // That body, as the climber's own pose is (in c's frame), to draw it
   function poseOf(c, o) {
@@ -371,5 +394,5 @@
     J.head = add(J.chest, mul(norm(sub(J.chest, J.pelvis)), c.rig.neck * 1.05));
     return J;
   }
-  globalThis.Jump = { start, poseOf, bodyOf, Leap, leapFar, settleIn, JUMP, hung, clock };
+  globalThis.Jump = { start, poseOf, bodyOf, Leap, leapFar, settleIn, climbIn, JUMP, hung, clock };
 })();

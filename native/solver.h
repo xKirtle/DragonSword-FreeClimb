@@ -824,8 +824,11 @@ namespace hold
                 if (!m.swinging) { m.pos = m.hold.l; m.off = dirL(m.hold.off); m.tip = dirL(m.hold.tip); continue; }
                 Swing& w = m.swing;
                 // at full stretch the last of the reach slows down, so that the body gets there with it
-                double left = w.fixed ? 0 : len(sub(toLocal(add(w.goal.w, w.goal.off)), pose.limbs[m.id].root)) / (isHand(m.id) ? A * 1.08 : G);
-                w.t += (dt / w.dur) * (1 - 0.75 * ramp(0.5, 0.65, w.t) * ramp(0.92, 1, left));
+                // (a hand's only when it is almost there: slowed half way, it hung in the air, then darted on to its hold. This way
+                // the arm goes out long towards the hold and the body brings it there)
+                const bool hand = isHand(m.id);
+                double left = w.fixed ? 0 : len(sub(toLocal(add(w.goal.w, w.goal.off)), pose.limbs[m.id].root)) / (hand ? A * 1.08 : G);
+                w.t += (dt / w.dur) * (1 - 0.75 * ramp(hand ? 0.82 : 0.5, hand ? 0.93 : 0.65, w.t) * ramp(0.92, 1, left));
                 // early in a reach it can still change its mind about where to go
                 if (w.t < 0.5 && !w.fixed && (dir || !edge))
                 {

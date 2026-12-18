@@ -280,6 +280,18 @@ namespace hold
         c.update(1.0 / 12, 0, 0), step++;       // the last of it is slow
         return true;
     }
+    // A jump that would go on over the top of the rock lands where the move over the top begins, the hands on the edge: the
+    // climber gets there as it would climbing, from CLIMB_IN leg lengths below (put down any nearer, its hands would be laid well
+    // in on the level rock and the body pulled flat against the wall). One step of that. 1: on its way; 0: there, and going over;
+    // -1: it doesn't go over there (too narrow to stand on, say). rim: where the level rock begins
+    constexpr double CLIMB_IN = 1.3;
+    inline int climbIn(Climber& c, int& step, const V& rim)
+    {
+        if (c.topping) return 0;
+        if (step >= 90 || c.carrier()[1] > rim[1] - 0.2 * c.G) return -1;
+        c.update(1.0 / 30, 0, 1), step++;
+        return c.topping ? 0 : 1;
+    }
     // A climbing jump from one body to another, further along the rock: it crouches (the hips down until the arms are straight,
     // the feet stepping up under them), pushes off with the feet while the hands let go and reach, flies, catches on short of the
     // place with the arms long, and pulls itself up to it while the feet go on. Caught on an overhang, it swings out under its

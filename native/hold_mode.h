@@ -23,6 +23,8 @@ struct HoldState
     double leap_s = 0, over = 0;            // seconds into it; how much of an overhang it lands on (a guess until it's planned)
     hold::Leap jump;
     hold::V way{};                          // the way it goes
+    bool tops = false;                      // it would go on over the top: it lands where the move over the top begins
+    hold::V rim{}, land{};                  // where the level rock begins; where it lands if it doesn't go over there after all
     static constexpr int LOOKING = -1, PLANNED = -2;
     int plan = 0, plan_frames = 0;          // steps of the landing settled; then LOOKING (Leap::more), then PLANNED
     double plan_ms = 0;
@@ -182,15 +184,37 @@ auto hold_leap(Frame& f) -> bool
     double far = hold::leapFar(f.right, up, CFG(ClimbJumpSpeed) * CFG(ClimbJumpTime) * longer * c.G / 100, CFG(LeapHeight) * longer * c.G);
     auto path = H.rock->walk(H.rock->onto(c.carrier()), c.dirW({f.right / size, up / size, 0}), far);
     size_t good = 0;
+    H.tops = false;
     for (size_t i = 1; i < path.size(); ++i)
     {
         const auto& q = path[i];
         double slope = std::acos(std::clamp(q.n[1], -1.0, 1.0)) / hold::RAD;
-        if (!H.rock->known(q.p) || q.n[1] > g_max_wall_z || slope > g_hold.steepest - 4) break;
+        if (!H.rock->known(q.p) || q.n[1] > g_max_wall_z || slope > g_hold.steepest - 4)
+        {
+            H.tops = H.rock->known(q.p) && q.n[1] > g_max_wall_z;
+            break;
+        }
         good = i;
     }
     if (good * hold::Wall::STEP < 0.35 * c.A) return false;
-    H.next = std::make_unique<hold::Climber>(c.rig, g_hold, H.rock.get(), path[good].p);
+    hold::V start = H.land = path[good].p;
+    if (H.tops)
+    {
+        // (from below where it is now, if it is nearer the top than that)
+        const int back = int(std::lround(hold::CLIMB_IN * c.G / hold::Wall::STEP)) - int(good);
+        H.rim = path[good + 1].p;
+        start = path[std::max(0, -back)].p;
+        if (back > 0)
+        {
+            auto down = H.rock->walk(path[0].p, c.dirW({0, -1, 0}), back * hold::Wall::STEP);
+            for (size_t i = 1; i < down.size(); ++i)
+            {
+                if (!H.rock->known(down[i].p) || down[i].n[1] > g_max_wall_z) break;
+                start = down[i].p;
+            }
+        }
+    }
+    H.next = std::make_unique<hold::Climber>(c.rig, g_hold, H.rock.get(), start);
     H.way = hold::sub(path[good].p, path[0].p);
     H.jump = hold::Leap(H.body, H.way, c.rig, H.rock.get());
     H.leap = H.leap_s = H.plan_ms = 0, H.plan = H.plan_frames = 0;
@@ -225,7 +249,20 @@ auto hold_tick(Frame& f, double dt) -> void
             for (const double most = std::clamp(dt * 250, 2.0, 8.0); H.plan != H.PLANNED && now_ms() - t0 < most;)
                 if (H.plan >= 0)
                 {
-                    if (!hold::settleIn(*H.next, H.plan)) H.jump = hold::Leap(H.jump.from(), hold::bodyOf(*H.next), H.way, H.next->rig, H.rock.get()), H.plan = H.LOOKING;
+                    bool there;
+                    if (H.tops)
+                    {
+                        const int going = hold::climbIn(*H.next, H.plan, H.rim);
+                        if (going < 0)      // it doesn't go over the top there: it lands under it
+                        {
+                            H.tops = false, H.plan = 0;
+                            H.next = std::make_unique<hold::Climber>(H.c->rig, g_hold, H.rock.get(), H.land);
+                            continue;
+                        }
+                        there = going == 0;
+                    }
+                    else there = !hold::settleIn(*H.next, H.plan);
+                    if (there) H.jump = hold::Leap(H.jump.from(), hold::bodyOf(*H.next), H.way, H.next->rig, H.rock.get()), H.plan = H.LOOKING;
                 }
                 else if (!H.jump.more()) H.plan = H.PLANNED;
             H.plan_ms += now_ms() - t0, ++H.plan_frames;

@@ -590,8 +590,11 @@
         const w = m.swing;
         if (!w) { m.pos = m.hold; m.off = this.dirL(m.hold.off); m.tip = this.dirL(m.hold.tip); continue; }
         // at full stretch the last of the reach slows down, so that the body gets there with it
+        // (a hand's only when it is almost there: slowed half way, it hung in the air, then darted on to its hold. This way the
+        // arm goes out long towards the hold and the body brings it there)
         const left = w.fixed ? 0 : len(sub(this.toLocal(add(w.goal.w, w.goal.off)), this.pose.limbs[m.id].root)) / (isHand(m.id) ? this.A * 1.08 : this.G);
-        w.t += (dt / w.dur) * (1 - 0.75 * ramp(0.5, 0.65, w.t) * ramp(0.92, 1, left));
+        const hand = isHand(m.id);
+        w.t += (dt / w.dur) * (1 - 0.75 * ramp(hand ? 0.82 : 0.5, hand ? 0.93 : 0.65, w.t) * ramp(0.92, 1, left));
         // early in a reach it can still change its mind about where to go
         if (w.t < 0.5 && !w.fixed && (dir || !this.edge)) {
           const turned = !!dir !== !!w.dir || (dir && w.dir && dir[0] * w.dir[0] + dir[1] * w.dir[1] < 0.9);
@@ -599,7 +602,8 @@
         }
         const lerp = (a, b, t) => add(mul(a, 1 - t), mul(b, t));
         w.to = lerp(w.to, w.goal.w, decay(14, dt));
-        const e = ease(w.t), to = lerp(w.to, w.goal.w, e);
+        let e = ease(w.t);
+        const to = lerp(w.to, w.goal.w, e);
         let p = lerp(w.from.w, to, e);
         // a ledge or a corner in between: swing out around it, in one arc
         let over = 0;

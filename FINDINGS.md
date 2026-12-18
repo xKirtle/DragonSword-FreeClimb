@@ -545,6 +545,11 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
   - **letting go of the stick at an edge means hold still** (`edge`): no settling into a resting pose, the pull stays, a
     reach under way finishes. Settling there undid the progress, so a player who tapped the stick never got up;
   - at full stretch the end of a reach slows down, so the body arrives with the hand;
+    a hand's only in the last fifth of its reach. It used to slow from half way, at a quarter of the speed: climbing straight up, the
+    hand went at 440 cm/s, hung in the air at 80 for ten frames until the body had come up, then darted the last of the way at 200.
+    Two of three hand steps did this (206 of 309 over four characters and eight ways of climbing), now none. The arm goes out long
+    towards the hold instead and the body brings it there; just put down it is 0.96 of its length at most, as before. Feet are as
+    they were: started this late, half of their steps got a hump of their own;
   - floors and roofs count little in which way the body faces, or the climber lies down on a ledge;
   - a reach swings out in one arc around whatever is in between, and elbows and knees turn at most 13 rad/s.
 - **Over the top is one move** (`startTop()`, 1.35 s): both hands on level rock and room to stand and walk off behind
@@ -760,7 +765,16 @@ pose hides the animation.
     overhang it is as before.
   - `run.sh jump`, all characters, at 1.5 times the old length (it is 1.3 now): no bone turns 45 degrees or more in a frame on flat walls, 2 cases at corners
     (the old jump at this length: 597). 14 of 360 jumps round a corner still put a knee 2 to 8 cm into it for a few frames.
-  - `run.sh jparity` and `jparity.js` compare six jumps between the mod and the preview, as `parity` does for climbing: they agree to
+  - **A jump that would go on over the top** (the walk along the rock that finds the landing place reaches level ground). It used to
+    land with the climber put down just under the edge. Put down there, its hands are laid well in on the level rock and the body is
+    pulled flat against the wall: hips 5 cm from the rock, elbows inside it. Sometimes it then took 3 seconds to begin the move over
+    the top. Now the landing pose is found by climbing: a climber is put down 1.3 leg lengths lower (below where it is now, if the
+    top is nearer) and climbs until the move over the top begins (`climbIn`, 17 to 67 steps of 1/30 s, in the crouch like the rest
+    of the planning). The jump ends in that pose, and the move over the top goes on from there by itself, with or without the
+    stick. 160 such jumps in the preview, all characters: all go over, hips 0.38 to 0.49 leg lengths off the rock, nothing in it.
+    If the move doesn't begin (a ledge too narrow to stand on), it lands under the edge as before. Still as before: Space does
+    nothing when the edge is nearer than 0.35 arm lengths along the rock, and a jump stops under a narrow ledge instead of passing it.
+  - `run.sh jparity` and `jparity.js` compare twelve jumps between the mod and the preview, six of them at the top, as `parity` does for climbing: they agree to
     0.01 cm.
 
 - **Scenarios for recording (v0.80, on with `ClimbReplay` since v0.81; `native/film.h`, `tools/film/README.md`).** Found on the way: the HUD is the `UserWidget`s with
