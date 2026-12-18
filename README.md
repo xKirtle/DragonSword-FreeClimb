@@ -108,7 +108,7 @@ file. Cloth settings can also be for part of the cloth, by a word in the names o
 Everything not listed there stays as it is for everyone. `UE4SS.log` says which name to use (`settings for [Cerese]`)
 when you switch to a character. A few characters have such tweaks built in; your own lines go before those.
 
-[CHARACTERS.md](CHARACTERS.md) lists which characters have been checked in game, and what is left to do. [FUTURE.md](FUTURE.md) lists ideas for later.
+[FAQ.md](FAQ.md) answers common questions, such as why a wall can't be climbed. [CHARACTERS.md](CHARACTERS.md) lists which characters have been checked in game, and what is left to do. [FUTURE.md](FUTURE.md) lists ideas for later.
 
 ## Known gaps
 
@@ -116,6 +116,8 @@ when you switch to a character. A few characters have such tweaks built in; your
   [CHARACTERS.md](CHARACTERS.md) tracks who has been checked.
 - The running sound still plays while climbing.
 - Invisible walls can't be climbed any more, but they still stop you: their collision is the game's own.
+- On walls with simplified collision (carved pillars, castle walls) hands and feet can sit a little off the visible
+  surface: see the [FAQ](FAQ.md).
 
 ## Build
 
