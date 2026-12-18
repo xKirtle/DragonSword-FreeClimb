@@ -527,8 +527,11 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
   - ramps (below about 78): hands lower, body over the feet, 25% quicker. Heels stay level behind the toes;
   - overhangs (above about 95): hips hang out and the chest is pulled in, so the torso ends up near vertical; feet
     higher and wider, up to 40% slower, and one limb at a time so that three always hold;
-  - past `Steepest climbable` (130): holds on and can climb down, but goes no further. The mod's limit today is 155
-    (`MinWallNormalZ` -0.9); 130 would be about -0.64.
+  - past `Steepest climbable` (140, was 130 until 18 Dec 2026): holds on and can climb down, but goes no further. The mod's limit today is 155
+    (`MinWallNormalZ` -0.9); 140 is about -0.77.
+    The stop is sharp (full speed up to the limit, none a degree past it). It used to fade from 4 degrees before
+    to 2 past, down to an eighth of the speed: on rock leaning 128 to 131 that was a crawl at 14 cm/s, taken for slow
+    motion, at the full cost in stamina until she fell. Held at the limit she now costs what hanging does.
 - **Holds belong to the world, not to the body's frame.** The frame turns with the rock around the body (5/s), and
   holds, swing targets and the angle of each planted hand and foot are brought into it every step (`follow()`).
 - **The only question asked of the rock is `wall.at(p)`**: how far is p from it, and which way is out (in the mod, a

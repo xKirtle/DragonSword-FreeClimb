@@ -18,7 +18,7 @@
     ['slope', 'Slope', 90, 35, 155, 'Slope', 'Degrees. 50 = about the steepest walkable ground, 90 = vertical, more = overhang'],
     ['course', 'Scene', 0, 0, 3, 'Slope', '0 = one slope, 1 = changing slopes, 2 = corners, 3 = ledges and the top'],
     ['adapt', 'Posture follows slope', 1, 0, 1.5, 'Slope', '0 = the same posture on every slope'],
-    ['steepest', 'Steepest climbable', 130, 95, 155, 'Slope', 'Degrees. Beyond this the climber can hold on and climb down, but not go further'],
+    ['steepest', 'Steepest climbable', 140, 95, 155, 'Slope', 'Degrees. Beyond this the climber can hold on and climb down, but not go further'],
     ['speed', 'Speed', 1, 0.3, 2, 'Rhythm', 'Leg lengths climbed per second'],
     ['stride', 'Stride', 2, 0.5, 2.4, 'Rhythm', 'How far each limb moves per step, in arm lengths. Longer = fewer, bigger moves. Edges and corners keep it to 1.4'],
     ['handDelay', 'Hand follows foot', 0.1, 0, 0.6, 'Rhythm', 'How long after the foot lifts the hand goes. 0 = together'],
@@ -252,7 +252,7 @@
         footWidth: P.footWidth * (1 + 0.25 * over), sag: 0.08 * over,
         speed: 1 - 0.4 * Math.min(1, over) + 0.25 * low,
         airTime: mix(P.airTime, Math.min(P.airTime, 0.48), Math.min(1, over)), handDelay: mix(P.handDelay, 0.5, Math.min(1, over)),
-        grip: 1 - ramp(P.steepest - 4, P.steepest + 2, t),
+        grip: 1 - ramp(P.steepest, P.steepest + 1, t),      // (not a long fade: that was a crawl at an eighth of the speed, at the full cost in stamina)
       };
     }
 
@@ -480,7 +480,8 @@
       const B = (this.B = this.posture());
       // past the steepest climbable slope: no further up or sideways, only back down
       const hold = dir && dir[1] > -0.3 ? B.grip : 1;
-      if (hold < 0.03) return this.step2(dt, null, 0);
+      this.stuck = hold < 0.03;                               // held there: it costs what hanging does
+      if (this.stuck) return this.step2(dt, null, 0);
       this.pace = B.speed * Math.max(0.12, hold);
       this.step2(dt, dir, mag);
     }

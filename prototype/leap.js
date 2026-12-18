@@ -361,7 +361,7 @@
     let good = 0, tops = false;
     for (let i = 1; i < path.length; i++) {
       const q = path[i], slope = Math.acos(clamp(q.n[1], -1, 1)) / RAD;
-      if (q.n[1] > 0.7 || slope > c.P.steepest - 4) { tops = q.n[1] > 0.7; break; }      // ground to walk on, or too steep to hold
+      if (q.n[1] > 0.7 || slope > c.P.steepest) { tops = q.n[1] > 0.7; break; }      // ground to walk on, or too steep to hold
       good = i;
     }
     if (good * 4 < 0.35 * c.A) return null;

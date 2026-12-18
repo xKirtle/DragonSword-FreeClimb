@@ -190,7 +190,7 @@ auto hold_leap(Frame& f) -> bool
     {
         const auto& q = path[i];
         double slope = std::acos(std::clamp(q.n[1], -1.0, 1.0)) / hold::RAD;
-        if (!H.rock->known(q.p) || q.n[1] > g_max_wall_z || slope > g_hold.steepest - 4)
+        if (!H.rock->known(q.p) || q.n[1] > g_max_wall_z || slope > g_hold.steepest)
         {
             H.tops = H.rock->known(q.p) && q.n[1] > g_max_wall_z;
             break;
@@ -285,7 +285,7 @@ auto hold_tick(Frame& f, double dt) -> void
         H.rock->out = H.c->F.n;
         H.c->update(dt, f.right, f.fwd);
         H.body = hold::bodyOf(*H.c);
-        set_climb_state(f.st, f.ch, moving || H.c->topping ? kActionClimb : kActionClimbStand);
+        set_climb_state(f.st, f.ch, (moving && !H.c->stuck) || H.c->topping ? kActionClimb : kActionClimbStand);
     }
     H.solve_ms += now_ms() - t0;
     ++H.frames;

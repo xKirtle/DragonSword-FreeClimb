@@ -36,7 +36,7 @@ int main()
                 bool tops = false;
                 for (size_t i = 1; i < path.size(); ++i)
                 {
-                    if (path[i].n[1] > 0.7 || std::acos(clamp(path[i].n[1], -1, 1)) / RAD > P.steepest - 4) { tops = path[i].n[1] > 0.7; break; }
+                    if (path[i].n[1] > 0.7 || std::acos(clamp(path[i].n[1], -1, 1)) / RAD > P.steepest) { tops = path[i].n[1] > 0.7; break; }
                     good = i;
                 }
                 Climber next(c.rig, P, &w, path[good].p);

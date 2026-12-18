@@ -90,7 +90,7 @@ while you climb. Delete the file to go back to the normal values.
 | `ArmStretch` | 0.35 | how much further the hands reach when climbing up; 0 keeps the arms well bent |
 | `LegStretch` | 0.93 | how straight a leg gets as it pushes the body up, before that foot moves on |
 | `HipsFromWall` | 0.55 | how far the hips stay from the wall, in leg lengths |
-| `SteepestClimbable` | 130 | degrees from level ground; 90 is vertical, more is an overhang |
+| `SteepestClimbable` | 140 | degrees from level ground; 90 is vertical, more is an overhang |
 | `ClimbInvisible` | 0 | 1 also climbs invisible walls and the rough outlines around objects, as before v0.85 |
 | `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
 | `ClothGravity` | 30000 | how strongly capes and coats hang down while climbing; 0 leaves them as the game has them |

@@ -22,7 +22,7 @@ namespace hold
     // ---------------------------------------------------------------- settings. Lengths are shares of a limb, never cm.
     struct Params
     {
-        double adapt = 1, steepest = 130;
+        double adapt = 1, steepest = 140;
         double speed = 1, stride = 2, handDelay = 0.1, airTime = 0.68;
         double surge = 1, weight = 0.55, lean = 0.8, twist = 0.8, hipTurn = 0.6, follow = 10;
         double hipsOut = 0.55, chestOut = 0.78, handHeight = 0.5, footDrop = 0.64, footWidth = 1.4, kneeSplay = 12, elbowOut = 20;
@@ -254,6 +254,7 @@ namespace hold
         Frame F;
         Posture B{};
         double pace = 1, Q[2]{}, moved[2]{}, vel[2]{};
+        bool stuck = false;                 // too steep to go on the way the stick points
         bool done = false;              // standing on top
         Limb limbs[4];
         Pose pose;
@@ -354,7 +355,7 @@ namespace hold
             q.speed = 1 - 0.4 * std::min(1.0, over) + 0.25 * low;
             q.airTime = mix(P.airTime, std::min(P.airTime, 0.48), std::min(1.0, over));
             q.handDelay = mix(P.handDelay, 0.5, std::min(1.0, over));
-            q.grip = 1 - ramp(P.steepest - 4, P.steepest + 2, t);
+            q.grip = 1 - ramp(P.steepest, P.steepest + 1, t);      // (not a long fade: that was a crawl at an eighth of the speed, at the full cost in stamina)
             return q;
         }
 
@@ -687,7 +688,8 @@ namespace hold
             B = posture();
             // past the steepest climbable slope: no further up or sideways, only back down
             double hold = going && dir[1] > -0.3 ? B.grip : 1;
-            if (hold < 0.03) return step2(dt, nullptr, 0);
+            stuck = hold < 0.03;                                    // held there: it costs what hanging does
+            if (stuck) return step2(dt, nullptr, 0);
             pace = B.speed * std::max(0.12, hold);
             step2(dt, going ? dir : nullptr, mag);
         }
