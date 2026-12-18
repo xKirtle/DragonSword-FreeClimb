@@ -574,6 +574,8 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
       `seen` further than `simple`: the collision stands in front of the drawn wall. Near at the head and far at the
       chest: an overhang. Near at the feet only: a wall that leans back.
     - Once a second while climbing, why the move over the top hasn't started.
+    - After those, `in the way, of any kind`: what a capsule the character's size meets along the push, of every
+      collision type, but only what blocks characters (with its type and the point hit).
     - An empty file `sight.go` in the mod's folder lists the components the climbing refuses nearby and writes
       `rock_profile.txt`: a cut through the rock in front of the character, every 5 cm, seen and simple. Climbing, it
       looks into the wall; on foot, the way last pushed. Scenes 4 and 5 of the prototype are built from two such cuts.
@@ -586,11 +588,19 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     (`DENM_ActionState`: 12 pushing a prop, 13 to 16 carrying one, 17 escorting; pushing showed 12 and 13 in the log).
     The grab is off while it is any of those. `GrabWhileBusy = 1` turns that off again, and the log then says what
     was grabbed. What it was the first time isn't known (not seen again; a moving pillar, the user thinks). Things
-    that move are never climbed anyway: the climbing looks only at what never moves.
+    that move are rarely climbed: the climbing looks at WorldStatic, and at WorldDynamic only where it blocks characters (v0.88).
   - *A face whose collision stands 58 cm in front of the drawn stone* (same structure, 18 Dec 2026): seen 94 cm,
     simple 36 cm at all three heights. The drawn wall is out of reach and the capsule can't get nearer. Left
     unclimbable on purpose: better not to climb than to hold on to something invisible. A middle way if it comes up
     often: take the collision for the wall where the drawn surface of the same component is close behind it.
+  - *A castle wall that stopped the character but was never seen* (v0.88, world_01, near 145390 -41800, 18 Dec 2026):
+    `no grab (at the chest): nothing there`, and nothing at any height, seen or simple, while the stone was 1.95 m
+    ahead and the character stood still pushing. The thing in the way: `DHIMSBaseActor_..._HISMComp`, instanced meshes
+    whose collision type is **WorldDynamic**, which the climbing never looked at (only a panel inside the arch, plain
+    WorldStatic, was grabbed). `IncludeDynamic = 1` didn't help: it only widens the plain traces, and then every
+    volume the character stands in (weather, water, places) is hit at 0 cm. Now (`ClimbBlockingDynamic`, on) the
+    climbing also looks at WorldDynamic, and takes such a thing only where it is drawn and blocks characters.
+    Grabbed and held in game. Its collision stands a little in front of the drawn stone: the hands hang short of it.
 - **Holds belong to the world, not to the body's frame.** The frame turns with the rock around the body (5/s), and
   holds, swing targets and the angle of each planted hand and foot are brought into it every step (`follow()`).
 - **The only question asked of the rock is `wall.at(p)`**: how far is p from it, and which way is out (in the mod, a

@@ -71,7 +71,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.87"
+#define FREECLIMB_VERSION "0.88"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -114,6 +114,7 @@ namespace
         {"StaminaJump", 16},       // stamina a climb jump needs (the game's CLIMB_JUMP row charges it)
         {"StaminaToStart", 12},    // stamina needed to grab a wall
         {"IncludeDynamic", 0},     // 1: also climb WorldDynamic objects (moving platforms...)
+        {"ClimbBlockingDynamic", 1},   // the climbing also sees WorldDynamic things that are drawn and block characters (sight.h)
         // Animation: the character's own parkour climb-up animation (ch_*_parkour_test_02_ani), played in a montage
         // slot. On the wall it's held at one frame (PoseTime, a share of its length) and rocked around it while
         // moving (PoseSwing); climbing over the top plays it through, from MantleStart, in MantleTime seconds.
@@ -1384,6 +1385,7 @@ namespace
                           x.hit ? dot(f.wish, -flat(x.normal)) : 0.0, reach, mode, custom);
             log(b);
             log("no grab: " + around());
+            log("no grab: in the way, of any kind: " + probe_all(f.ch, f.loc, f.loc + f.wish * 250, f.radius, f.half_height));
         };
         g_last_wish = f.wish;
         const int busy = interacting(f.ch);
