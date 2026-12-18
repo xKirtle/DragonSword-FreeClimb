@@ -49,7 +49,7 @@
       <button id="sideview">Side</button>
     </div>
     <div class="foot">
-      <div class="read"><p id="stat"></p><p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or left stick to climb, drag to look around</p></div>
+      <div class="read"><p id="stat"></p><p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or left stick to climb, <kbd>Space</kbd> or A button to jump, drag to look around</p></div>
       <div class="read"><canvas id="steps" aria-label="Which limbs were holding over the last four seconds"></canvas></div>
     </div>
   </section>
@@ -62,6 +62,7 @@
 </main>
 <script src="rigs.js"></script>
 <script src="solver.js"></script>
+<script src="leap.js"></script>
 <script>
 'use strict';
 const { Climber, SETTINGS, defaults, vec: { add, sub, mul, dot, norm, len, clamp, mix, cross } } = Climb;
@@ -104,13 +105,15 @@ syncUI();
 let auto = true, slow = false, paused = false, yaw = 0.35, pitch = 0.12, zoom = 1;
 const keys = new Set(), press = (id, v) => $(id).setAttribute('aria-pressed', v);
 const DIRS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+let jumpAsked = false, leaping = null, padJump = false;      // leaping: a climbing jump under way (leap.js)
 addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.target.matches('input,select')) { e.preventDefault(); if (!e.repeat) jumpAsked = true; return; }      // (also with a button in focus: it would be pressed again)
   if (!DIRS[e.code] || e.ctrlKey || e.metaKey || (e.target.matches('input,select') && e.code.startsWith('Arrow'))) return;
   e.preventDefault(); keys.add(e.code); auto = false; press('auto', false);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
-$('who').onchange = (e) => { who = e.target.value; C.setRig(RIGS[who]); trail.length = 0; save(); e.target.blur(); };
+$('who').onchange = (e) => { who = e.target.value; leaping = null; C.setRig(RIGS[who]); trail.length = 0; save(); e.target.blur(); };
 $('auto').onclick = () => { auto = !auto; autoT = 0; press('auto', auto); };
 $('slow').onclick = () => { slow = !slow; press('slow', slow); };
 $('pause').onclick = () => { paused = !paused; press('pause', paused); };
@@ -146,6 +149,7 @@ function input(dt) {
   for (const g of navigator.getGamepads ? navigator.getGamepads() : []) if (g && Math.hypot(g.axes[0], g.axes[1]) > 0.2) {
     x += g.axes[0]; y -= g.axes[1]; if (auto) { auto = false; press('auto', false); }
   }
+  for (const g of navigator.getGamepads ? navigator.getGamepads() : []) if (g && g.buttons[0]) { if (g.buttons[0].pressed && !padJump) jumpAsked = true; padJump = g.buttons[0].pressed; }
   const m = Math.hypot(x, y);
   return m > 1 ? [x / m, y / m] : [x, y];
 }
@@ -228,12 +232,12 @@ function bodyParts(J) {
 }
 const trail = [], bars = [];
 function draw() {
-  const J = C.pose, centre = C.toWorld(mul(add(J.pelvis, J.chest), 0.5));
+  const J = leaping ? Jump.poseOf(C, leaping.leap.at(leaping.t)) : C.pose, centre = C.toWorld(mul(add(J.pelvis, J.chest), 0.5));
   cam.at = cam.at && len(sub(cam.at, centre)) < 400 ? cam.at.map((v, i) => mix(v, centre[i], 0.08)) : centre;
   setCamera(); g.fillStyle = '#141817'; g.fillRect(0, 0, W, H); drawWall();
   if (P.holds > 0.5) for (const w of C.wall.gripsNear(C.toWorld([0, 0.25 * (C.G + C.rig.torso), 0]), (C.G + C.rig.torso) * 1.1)) disc(w, C.wall.at(w).n, 2.4, 'rgba(20,24,22,.55)');
   for (const t of trail) disc(t.p.w, t.p.n, 2.6, rgb(t.l % 2 ? RIGHT : LEFT, 0.9, 0.5 * (1 - (C.time - t.t) / 6)));
-  C.limbs.forEach((m) => { if (m.id < 2 && !m.swing && !C.pose.limbs[m.id].planted) return; const c = m.id % 2 ? RIGHT : LEFT; if (m.swing) disc(m.swing.goal.w, m.swing.goal.n, 5, null, rgb(c, 1.1), [4, 4]); else disc(m.hold.w, m.hold.n, 5.5, rgb(c, 1, 0.45), rgb(c, 1.2)); });
+  (leaping ? leaping.next : C).limbs.forEach((m) => { if (leaping ? leaping.t < 0.5 || !J.limbs[m.id].planted : m.id < 2 && !m.swing && !C.pose.limbs[m.id].planted) return; const c = m.id % 2 ? RIGHT : LEFT; if (m.swing) disc(m.swing.goal.w, m.swing.goal.n, 5, null, rgb(c, 1.1), [4, 4]); else disc(m.hold.w, m.hold.n, 5.5, rgb(c, 1, 0.45), rgb(c, 1.2)); });
   const parts = bodyParts(J);
   for (const p of parts) if (!p.sheer) blob(p.balls.map(([q, r]) => { const w = C.toWorld(q), d = clamp(C.wall.dist(w), 0, 90); return [rockAt(add(w, C.dirW([d * 0.5, -d * 0.62, -d]))), r]; }), 'rgba(12,16,15,.30)', null, proj);
   for (const p of parts) p.z = p.balls.reduce((a, [q]) => a + at(q)[3], 0) / p.balls.length;
@@ -254,7 +258,13 @@ function frame(now) {
   const real = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   const dt = paused ? 0 : real * (slow ? 0.25 : 1);
   if (dt > 0) {
-    const a = C.F.o; C.update(dt, input(dt));
+    const a = C.F.o, stick = input(dt);
+    if (jumpAsked && !leaping) leaping = Jump.start(C, stick);
+    jumpAsked = false;
+    if (leaping) {      // a climbing jump: the body goes from this climber to the one where it lands
+      leaping.t += dt / Jump.JUMP.time;
+      if (leaping.t >= 1) { C.limbs.forEach((m, l) => trail.push({ p: held[l], l, t: C.time })); const time = C.time; C = leaping.next; C.time = time; leaping = null; C.limbs.forEach((m, l) => (held[l] = m.hold)); }
+    } else C.update(dt, stick);
     speed = mix(speed, Math.min(400, len(sub(C.F.o, a)) / dt), 0.05);
     if (C.done >= 1 && (topT += dt) > 2) { topT = 0; autoT = 0; trail.length = 0; cam.at = null; C.done = 0; C.reset(C.wall.start); C.limbs.forEach((m, l) => (held[l] = m.hold)); }
     C.limbs.forEach((m, l) => { if (m.hold !== held[l]) { trail.push({ p: held[l], l, t: C.time }); held[l] = m.hold; } });
@@ -263,7 +273,7 @@ function frame(now) {
     while (bars.length && (C.time - bars[0].t > 4 || C.time < bars[0].t)) bars.shift();
   }
   draw(); drawSteps();
-  if (now - shown > 250) { shown = now; $('stat').innerHTML = `${who}: <b>${speed.toFixed(0)}</b> cm/s, <b>${C.limbs.filter((m) => !m.swing).length}</b> limbs holding<br>Slope: <b>${C.slopeNow().toFixed(0)}°</b>, ${C.done ? 'on top, walking takes over' : C.top ? 'over the top' : slopeName(C.slopeNow())}`; }
+  if (now - shown > 250) { shown = now; $('stat').innerHTML = `${who}: <b>${speed.toFixed(0)}</b> cm/s, <b>${C.limbs.filter((m) => !m.swing).length}</b> limbs holding<br>Slope: <b>${C.slopeNow().toFixed(0)}°</b>, ${leaping ? 'jumping' : C.done ? 'on top, walking takes over' : C.top ? 'over the top' : slopeName(C.slopeNow())}`; }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

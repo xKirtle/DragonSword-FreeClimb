@@ -8,3 +8,5 @@ Ideas that are not being worked on yet. What has been tried and found is in [FIN
 - **Going nearly sideways along a ledge** is slow and jerky, and so is a stick that keeps changing direction there
   (`native/test/run.sh ledge "" - 0 0.8`, and with a seed as the fifth argument for a random stick).
 - **The first leg over the top** still opens wide to the side; only the second was changed in v0.85.
+- **The climbing jump at ledges.** Jumping up past a ledge, knees and elbows pass through the rock for much of the flight (the same in
+  the mod and in the preview; on a plain wall, never). Seen 2026-12-17, not looked into.

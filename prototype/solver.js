@@ -905,5 +905,5 @@
     return out;
   }
 
-  globalThis.Climb = { Climber, SETTINGS, defaults, test, vec: { add, sub, mul, dot, len, norm, clamp, mix, ramp, cross } };
+  globalThis.Climb = { Climber, SETTINGS, defaults, test, twoBone, ease, vec: { add, sub, mul, dot, len, norm, clamp, mix, ramp, cross } };
 })();
