@@ -280,9 +280,10 @@ namespace hold
         c.update(1.0 / 12, 0, 0), step++;       // the last of it is slow
         return true;
     }
-    // A climbing jump from one body to another, further along the rock: it crouches, pushes off with the feet, flies with the
-    // knees drawn up and the arms reaching, catches on short of the place with the arms long, and pulls itself up to it while the
-    // feet go on. t: 0..1 of it.
+    // A climbing jump from one body to another, further along the rock: it crouches (the hips down until the arms are straight,
+    // the feet stepping up under them), pushes off with the feet while the hands let go and reach, flies, catches on short of the
+    // place with the arms long, and pulls itself up to it while the feet go on. Caught on an overhang, it swings out under its
+    // hands first and the feet come on as it swings back in. t: 0..1 of it.
     class Leap
     {
       public:
@@ -290,14 +291,14 @@ namespace hold
         // Only the crouch, which needs no more than the way it will go: time to work out the rest
         Leap(const Body& from, const V& to, const Rig& rig, Wall* wall) : a(from), b(from), r(rig), rock(wall), A(rig.upper + rig.fore), G(rig.thigh + rig.shin), way(norm(to))
         {
-            for (int l = 0; l < 4; l++) off[l] = on[l] = 1;
             looked = STEPS;
-            crouches();
+            coil();
         }
         // All of it. Call more() until it's false before it's shown past the crouch.
         Leap(const Body& from, const Body& to, const V& along, const Rig& rig, Wall* wall) : a(from), b(to), r(rig), rock(wall), A(rig.upper + rig.fore), G(rig.thigh + rig.shin), way(norm(along))
         {
-            crouches();
+            coil();
+            over = ramp(95, 115, std::acos(clamp(b.n[1], -1, 1)) / RAD);      // how much of an overhang it lands on: there it hangs and swings
             // Where it hangs when it catches on, from the place it ends at: as far short as both arms reach, the chest closer to
             // the rock and the hips a little further off it, so that the knees have room and needn't open.
             const V dir = norm(add(mul(way, 0.7), mul(UP, 0.8))), in = mul(b.n, -std::min(0.25 * A, std::max(0.0, rock->dist(b.s.pelvis) - 0.4 * G)));
@@ -318,7 +319,7 @@ namespace hold
                 double t = PUSH, last = hand ? 0.42 : 0.48, full = hand ? A : G;
                 for (; t < last; t += 0.002)
                 {
-                    V d = sub(x.end, root(l, t));
+                    V d = sub(hand ? hands[l] : feet[l], root(l, t));
                     if (len(d) > 0.94 * full || (hand && dot(d, way) < -0.2 * A)) break;
                 }
                 off[l] = t;
@@ -327,6 +328,8 @@ namespace hold
                     if (hand ? len(sub(y.end, root(l, t))) < 0.93 * full : len(sub(y.root, root(l, t))) < 0.07 * G) break;
                 on[l] = t;
             }
+            off[HL] = std::min(off[HL], PUSH + 0.01), off[HR] = std::min(off[HR], PUSH + 0.04);      // the hands let go as the legs start to push, and reach: long by the time the feet leave
+            for (int l : {FL, FR}) on[l] = std::max(on[l], CATCH + 0.22 * over);      // (on an overhang) the feet step on as it swings back in
             // not both at once
             double &h0 = on[HL], &h1 = on[HR], &f0 = on[FL], &f1 = on[FR];
             if (std::abs(h0 - h1) < 0.04) (h0 > h1 ? h0 : h1) += 0.04;
@@ -334,7 +337,22 @@ namespace hold
         }
         const Body& from() const { return a; }
         bool ready() const { return looked >= STEPS; }
+        double overhang() const { return over; }
         static constexpr double CROUCHED = 0.15;
+        // The jump's own t (0..1), s seconds after it began. time: all of it without the two below; coil: more for the crouch
+        // (on an overhang more still, for the feet to step up in; the hips stand still at the bottom of it, so no jump in
+        // speed); hang: more from the catch to the end, landing on an overhang (time slows down over a tenth of a second, and
+        // stays slow)
+        static double clock(double s, double time, double coil, double hang, double over)
+        {
+            const double push = PUSH * time;
+            coil *= 1 + 0.75 * over, hang *= over;
+            if (s < push + coil) return s * push / (push + coil) / time;
+            s -= coil;
+            const double a = 0.61 * time, R = time - a, x = s - a, v = R / (R + hang), b = 0.1;
+            if (hang <= 0 || x <= 0) return std::min(1.0, s / time);
+            return std::min(1.0, (a + (x < b ? x - (1 - v) * x * x / (2 * b) : b - (1 - v) * b / 2 + v * (x - b))) / time);
+        }
 
         // Hanging close, a drawn-up knee would go into the rock: it opens to its side, as far as it has to, in good time.
         // Looks at one moment of the jump; false when all are done.
@@ -391,13 +409,13 @@ namespace hold
                 const bool hand = isHand(l);
                 const double full = hand ? A : G;
                 q.root = root(l, t);
-                V end = t <= off[l] ? x.end : t >= on[l] ? y.end : add(q.root, carried(l, t));
-                o.planted[l] = t <= off[l] || t >= on[l];
+                const Step st = stepped(l, t);
+                V end = t <= off[l] ? st.p : t >= on[l] ? y.end : add(q.root, carried(l, t));
+                o.planted[l] = (t <= off[l] && st.on) || t >= on[l];
                 if (!o.planted[l])
                 {
                     double gone = std::sin(PI * (t - off[l]) / (on[l] - off[l])), keep = 0.12 * full * gone;
-                    Spot c = rock->at(end);
-                    if (c.d < keep) end = add(end, mul(c.n, keep - c.d));
+                    end = clear(end, n, keep);
                 }
                 // never quite straight: the last of the stretch is taken up slowly
                 V d = sub(end, q.root);
@@ -405,13 +423,21 @@ namespace hold
                 if (D > soft && !o.planted[l]) end = add(q.root, mul(d, (soft + 0.08 * full * std::tanh((D - soft) / (0.08 * full))) / D));
                 double loose = ramp(off[l], off[l] + 0.12, t), set = ramp(on[l] - 0.16, on[l], t);
                 V bent = lerp(sub(x.mid, x.root), sub(y.mid, y.root), k);
-                if (hand)   // elbows down and out: as the hand passes the shoulder, the way they were bent on the rock would flip over
+                const V side = norm(sub(x.root, a.s.limbs[l ^ 1].root));
+                if (hand)   // elbows at the rock, under the hands: as the hand passes the shoulder, the way they were bent on the rock would flip over
                 {
-                    V side = norm(sub(x.root, a.s.limbs[l ^ 1].root));
                     double away = ramp(0, 0.2, t) * (1 - ramp(CATCH, 1, t));
-                    bent = turned(norm(sub(end, q.root)), bent, add(add(mul(side, 0.9), mul(UP, -0.35)), mul(n, 0.3)), away);
+                    bent = turned(norm(sub(end, q.root)), bent, add(add(mul(side, 0.3), mul(UP, -0.5)), mul(n, -0.8)), away);
                 }
-                if (!hand) bent = lerp(norm(bent), outward(l, n), opened(l, t));
+                if (!hand)
+                {
+                    // (round the leg: straight from one to the other, a knee could go through the leg's own line and flip over)
+                    // (and on into the flight, the legs long by then: it takes its time. Not on its holds, at either end: there the
+                    // knee is where it is)
+                    const V knee = turnedBy(norm(sub(end, q.root)), bent, kneeUp(l), ramp(0, PUSH, t) * (1 - ramp(0, 0.6, air(t))), mul(n, -1));
+                    bent = lerp(norm(bent), knee, ramp(0, 0.5 * PUSH, t) * (1 - set));
+                    bent = lerp(norm(bent), outward(l, n), opened(l, t));
+                }
                 Bend j = twoBone(q.root, end, hand ? r.upper : r.thigh, hand ? r.fore : r.shin, bent);
                 q.mid = j.mid, q.end = j.end;
                 q.n = norm(lerp(x.n, y.n, set));
@@ -432,23 +458,94 @@ namespace hold
         Wall* rock{};
         double A = 1, G = 1, off[4]{}, on[4]{};
         static constexpr int STEPS = 24, WIDE = 2;
+        // the crouch: the hips go down by up to COIL of a leg and off the rock by SIT of that; the legs fold to FOLD of their
+        // length, the feet no closer under the hips than UNDER. SWING: how far the hips swing out, caught on an overhang
+        static constexpr double COIL = 0.7, FOLD = 0.4, SIT = 0.3, UNDER = 0.14, SWING = 0.28;
+        V hands[4]{}, feet[4]{};      // where they are when they let go: the hands where they were, the feet stepped up
+        bool steps[4]{};
+        double tuck = 0, oa = 0, over = 0;
         double need[2][STEPS + 1]{};
         int looked = 0;
         double open[2][STEPS + 1]{};         // how far each knee opens, over the jump
         V way, hang{}, lean{};
-        double dip = 0.1 * G;
+        double dip = COIL * G;
 
-        // Down for the push, but no further than the hands that hold on can follow: an arm that's reaching has little left
+        // The crouch: how far the hips go down and in, and where the feet step up to. The hands stay where they are.
+        void coil()
+        {
+            for (int l = 0; l < 4; l++) off[l] = on[l] = 1, hands[l] = feet[l] = a.s.limbs[l].end, steps[l] = false;
+            over = 0;
+            crouches();
+            // the arms as they will really be at the bottom of it, the turn of the back and all: never past straight, or the hands would leave their holds
+            for (int tries = 0; tries < 30; tries++)
+            {
+                const Body o = at(PUSH);
+                double past = 0;
+                for (int l : {HL, HR}) past = std::max(past, len(sub(hands[l], o.s.limbs[l].root)) - std::max(std::min(len(sub(hands[l], a.s.limbs[l].root)), A), 0.995 * A));
+                if (past <= 0 || (dip <= 0 && tuck <= 0)) break;
+                dip = std::max(0.0, dip - std::max(past, 0.01 * G)), tuck = tuck > 0.01 * G ? tuck * 0.85 : 0, filled = 0;
+            }
+            // the feet step up, one after the other, until the legs are folded to FOLD of their length; never closer under the hips
+            // than UNDER (higher, the knees could only go out to the sides). That is counted up along the rock: under an overhang the
+            // feet are about level with the hips to begin with, and the rock is nearest above them.
+            const V along = norm(sub(UP, mul(a.n, dot(UP, a.n))));
+            for (int l : {FL, FR})
+            {
+                const double fold = mix(FOLD, 0.34, oa) * G;
+                const auto& x = a.s.limbs[l];
+                const V hip = add(x.root, sunk(dip));
+                auto up = [&](double lift) { return rock->onto(add(x.end, mul(UP, lift))); };
+                if (len(sub(x.end, hip)) <= fold) continue;
+                double lo = 0, hi = 0.9 * G;
+                for (int k = 0; k < 12; k++)
+                {
+                    const double m = (lo + hi) / 2;
+                    const V p = up(m);
+                    (len(sub(p, hip)) > fold && dot(sub(hip, p), along) > UNDER * G ? lo : hi) = m;
+                }
+                feet[l] = up(lo), steps[l] = true;
+            }
+            filled = 0;
+        }
+        // Down for the push, as far as the hands that hold on can follow
         V down() const { return norm(add(mul(way, -0.6), mul(UP, -1))); }
+        // crouched, the hips are also a little further off the rock (it sits back on long arms, and the knees have room); on an
+        // overhang closer to it instead
+        V sunk(double d) const { return add(mul(down(), d), mul(a.n, SIT * d * (1 - oa) - tuck)); }
+        static double coiled(double t) { return ramp(0, PUSH, t) * (1 - ramp(0, 0.35, air(t))); }      // how far it is crouched for the push
         void crouches()
         {
-            for (int l = 0; l < 4; l++)
+            // from an overhang it pulls the hips in to the rock: hanging that far off it, no foot could come up under them
+            oa = ramp(95, 115, std::acos(clamp(a.n[1], -1, 1)) / RAD);
+            tuck = oa * clamp(rock->dist(a.s.pelvis) - 0.4 * G, 0, 0.4 * G);
+            for (int l : {HL, HR})
             {
-                if (!isHand(l)) continue;
-                const V d = sub(a.s.limbs[l].end, a.s.limbs[l].root);
-                const double most = std::max(len(d), 0.94 * A);
-                while (dip > 0 && len(sub(d, mul(down(), dip))) > most) dip = std::max(0.0, dip - 0.005 * G);
+                const V d = sub(hands[l], a.s.limbs[l].root);
+                const double most = std::max(std::min(len(d), A), 0.995 * A);
+                while (dip > 0 && len(sub(d, sunk(dip))) > most) dip = std::max(0.0, dip - 0.005 * G);
             }
+            // nor further than the legs fold
+            for (int l : {FL, FR})
+            {
+                const V d = sub(a.s.limbs[l].end, a.s.limbs[l].root);
+                const double least = std::min(len(d), 0.36 * G);
+                while (dip > 0.1 * G && len(sub(d, sunk(dip))) < least) dip = std::max(0.0, dip - 0.005 * G);
+            }
+        }
+        // where a hand or foot is before it lets go: a foot on its way up to where it pushes off from, during the crouch
+        struct Step
+        {
+            V p;
+            bool on;
+        };
+        Step stepped(int l, double t) const
+        {
+            const V& from = a.s.limbs[l].end;
+            if (isHand(l)) return {hands[l], true};
+            const double s = clamp((t / PUSH - (l == FL ? 0.04 : 0.5)) / 0.46, 0, 1);
+            if (!steps[l] || s <= 0) return {from, true};
+            if (s >= 1) return {feet[l], true};
+            return {add(lerp(from, feet[l], ease(s)), mul(a.s.limbs[l].n, 0.12 * G * std::sin(PI * s))), false};
         }
 
         double opened(int l, double t) const
@@ -466,6 +563,18 @@ namespace hold
             by *= k;
             return add(mul(x, std::cos(by)), mul(z, std::sin(by)));
         }
+        // The same, but always by way of fore, never round the back: for a knee, which only bends before the body
+        // (one that would bend behind it is taken as bending before it, as far to that side; and where the limb points about
+        // the way `from` does, `from` says nothing about which way to bend, and would spin: there it is all `to`)
+        static V turnedBy(const V& limb, const V& from, const V& to, double k, const V& fore)
+        {
+            V x = norm(sub(fore, mul(limb, dot(fore, limb)))), z = cross(limb, x);
+            k = std::max(k, 1 - ramp(0.2, 0.5, len(cross(limb, norm(from)))));
+            const double by = mix(std::atan2(dot(from, z), std::abs(dot(from, x))), std::atan2(dot(to, z), std::abs(dot(to, x))), k);
+            return add(mul(x, std::cos(by)), mul(z, std::sin(by)));
+        }
+        // crouched, the knees are before the body, up between the arms: not out to the sides
+        V kneeUp(int l) const { return add(add(mul(a.n, -1), mul(UP, 0.7)), mul(norm(sub(a.s.limbs[l].root, a.s.limbs[l ^ 1].root)), 0.3)); }
         V outward(int l, const V& n) const { return norm(add(norm(sub(a.s.limbs[l].root, a.s.limbs[l ^ 1].root)), mul(n, 0.5))); }
         static double risen(double t) { return ease((t - CATCH + 0.04) / (1.04 - CATCH)); }
         static double air(double t) { return clamp((t - PUSH) / (CATCH - PUSH), 0, 1); }
@@ -481,24 +590,46 @@ namespace hold
             kept[filled++ % kept.size()] = {t, p};
             return p;
         }
+        // That place, moved `out` until it is `keep` from the rock. Out the way the body faces, not the nearest way: deep inside
+        // a corner that sticks out, the nearest way would jump from one face to the other.
+        V clear(const V& p, const V& out, double keep) const
+        {
+            if (rock->dist(p) >= keep) return p;
+            double lo = 0, hi = 0.15 * G;
+            for (; hi < 4 * G && rock->dist(add(p, mul(out, hi))) < keep; hi += 0.15 * G) lo = hi;
+            for (int k = 0; k < 10; k++)
+            {
+                const double m = (lo + hi) / 2;
+                (rock->dist(add(p, mul(out, m))) < keep ? lo : hi) = m;
+            }
+            return add(p, mul(out, hi));
+        }
         V fly(double t) const
         {
             // off quickly, slower towards the catch
             double u = air(t), go = ease(1 - std::pow(1 - u, 1.15));
             V p = lerp(a.s.pelvis, add(b.s.pelvis, mul(hang, 1 - risen(t))), go);
-            double crouch = ramp(0, PUSH, t) * (1 - ramp(0, 0.35, u)), sag = std::sin(PI * clamp((t - CATCH + 0.06) / 0.2, 0, 1));
-            p = add(p, mul(down(), dip * crouch));
-            p = add(p, mul(UP, -0.025 * G * sag * sag));
-            p = add(p, mul(norm(add(a.n, b.n)), 0.16 * G * std::sin(PI * u) * std::sin(PI * u)));
-            Spot c = rock->at(p);
-            double keep = std::min(0.35 * G, 0.9 * std::min(rock->dist(a.s.pelvis), rock->dist(add(b.s.pelvis, hang))));      // round a corner
-            return c.d < keep ? add(p, mul(c.n, keep - c.d)) : p;
+            double crouch = coiled(t), sag = std::sin(PI * clamp((t - CATCH + 0.06) / 0.2, 0, 1));
+            p = add(p, mul(sunk(dip), crouch));
+            p = add(p, mul(UP, -mix(0.025, 0.06, over) * G * sag * sag));
+            p = add(p, swung(t));
+            // round a corner that sticks out, the straight way goes through the rock
+            return clear(p, norm(lerp(a.n, b.n, go)), std::min(0.35 * G, 0.9 * std::min(rock->dist(a.s.pelvis), rock->dist(add(b.s.pelvis, hang)))));
+        }
+        // Caught on an overhang, what is left of the jump swings the body out from the rock under the hands, and back in:
+        // the feet come on as it swings in
+        V swung(double t) const
+        {
+            if (!(over > 0)) return {0, 0, 0};
+            const double c0 = CATCH - 0.03, x = clamp((t - c0) / (1 - c0), 0, 1);
+            const double f = std::sin(2 * PI * x) * std::sin(PI * x) * (1 - 0.45 * x);
+            return mul(norm(V{b.n[0], 0.25, b.n[2]}), SWING * G * over * f);
         }
         V chest(double t) const
         {
             V x = sub(a.s.chest, a.s.pelvis), y = sub(b.s.chest, b.s.pelvis);
             double k = turned(t), l = mix(len(x), len(y), k), u = air(t);
-            return add(pelvis(t), mul(norm(add(add(lerp(x, y, k), mul(lean, ramp(0.3, 1, u) * (1 - risen(t)))), mul(way, 0.25 * l * std::sin(PI * u)))), l));          // the chest leads
+            return add(pelvis(t), mul(norm(add(add(lerp(x, y, k), mul(lean, ramp(0.3, 1, u) * (1 - risen(t)))), add(mul(way, 0.25 * l * std::sin(PI * u)), add(mul(swung(t), -1), mul(a.n, tuck * coiled(t)))))), l));      // the chest leads; crouched on an overhang the hips come in under it, and it stays
         }
         V root(int l, double t) const
         {
@@ -510,17 +641,26 @@ namespace hold
         V carried(int l, double t) const
         {
             const double t0 = off[l], t1 = on[l], T = t1 - t0, w = (t - t0) / T, e = 0.005;
-            const V p0 = sub(a.s.limbs[l].end, root(l, t0)), p3 = sub(b.s.limbs[l].end, root(l, t1));
+            const V p0 = sub(isHand(l) ? hands[l] : feet[l], root(l, t0)), p3 = sub(b.s.limbs[l].end, root(l, t1));
             const V v0 = mul(sub(root(l, t0 - e), root(l, t0 + e)), 0.5 / e), v1 = mul(sub(root(l, t1 - e), root(l, t1 + e)), 0.5 / e), n = norm(add(a.n, b.n));
             const V side = norm(sub(a.s.limbs[l].root, a.s.limbs[l ^ 1].root));
             V c, d;
             double wc, wd;
-            if (isHand(l))      // past the chest, then reaching
-                c = add(mul(way, 0.25 * A), add(mul(n, -0.35 * A), mul(side, 0.3 * A))), wc = 0.4,
-                d = mul(norm(add(add(UP, mul(way, 0.6)), add(mul(n, -0.15), mul(side, 0.15)))), 0.92 * A), wd = 0.78;
+            if (isHand(l))      // reaching
+                c = add(mul(norm(add(UP, way)), 0.5 * A), add(mul(n, -0.35 * A), mul(side, 0.12 * A))), wc = 0.16,      // up past the face, and long as the feet leave
+                d = mul(norm(add(add(UP, mul(way, 0.6)), add(mul(n, -0.15), mul(side, 0.15)))), 0.92 * A), wd = clamp((std::max(off[FL], off[FR]) + 0.02 - t0) / T, 0.26, 0.6);
             else                // trailing behind, long, then drawn up
                 c = mul(norm(add(add(mul(way, -0.6), mul(UP, -0.7)), mul(side, 0.08))), 0.88 * G), wc = 0.34,
                 d = add(sub(b.s.limbs[l].end, b.s.limbs[l].root), add(mul(n, 0.1 * G), mul(UP, -0.05 * G))), wd = 0.72;     // as it will stand, off the rock
+            if (!isHand(l) && over > 0)      // landing on an overhang, the legs swing on out under the hands, long; then they step on
+            {
+                const V out = mul(norm(add(add(mul(UP, -1), mul(way, 0.1)), add(mul(n, 0.55), mul(side, 0.05)))), 0.92 * G);      // the legs swing further than the hips
+                // (until the hands are on, they trail in the line of the jump: it doesn't turn before there is something to turn about)
+                const double caught = std::min(on[HL], on[HR]);
+                const V trail = mul(norm(add(mul(way, -1), mul(UP, -0.25))), 0.9 * G);
+                c = lerp(c, trail, over), wc = mix(wc, clamp((caught - t0) / T, 0.3, 0.6), over);
+                d = lerp(d, out, over), wd = mix(wd, clamp((CATCH + 0.14 - t0) / T, wc + 0.15, 0.88), over);
+            }
             // through them, at an even speed there
             const V dc = mul(sub(d, p0), 1 / wd), dd = mul(sub(p3, c), 1 / (1 - wc)), d0 = mul(v0, 0.5 * T), d3 = mul(v1, 0.5 * T);
             auto part = [&](const V& x, const V& dx, const V& y, const V& dy, double from, double to) {

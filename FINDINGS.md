@@ -734,6 +734,30 @@ pose hides the animation.
   hips stay off the rock and the feet wait. On average over all characters the knees were 11 degrees wider than in the poses around them, now 0.3.
   The landing pose is also settled for a second instead of a third of one: after a sideways jump the knees used to turn on for half a second.
 - `LeapTime = 6` in `tune.txt` shows a jump in slow motion. It keeps that value until the game restarts or it's set back to 0.9.
+- **The jump reworked (after v0.85; tried out in the preview first).** What changed, and why:
+  - **Longer:** `LeapFar` 1.5 times `LeapHeight` and the sideways length, so about 4.3 m up for Othello. It takes the root of that
+    longer (`LeapTime` 0.9 s becomes 1.1 s), as a real jump would.
+  - **A real crouch:** the hips go down until the arms are straight (99.5% of their length; before, by 0.1 leg lengths at most) and sit
+    back from the rock by 0.3 of the drop. The hands stay on their holds. The feet step up one after the other until the legs are folded
+    to 0.4 of their length, but stay 0.14 leg lengths under the hips, counted along the rock: higher, the knees could only go out to the
+    sides. The crouch takes `LeapCoil` 0.2 s longer. From an overhang the hips are pulled in to the rock instead, and the chest stays.
+  - **Arms:** the hands let go as the legs start to push and are long by the time the feet leave. Elbows point at the rock, under the
+    hands, not outwards.
+  - **No arc away from the wall** in the flight (it was 0.16 leg lengths): it looked like jumping off the wall.
+  - **Landing on an overhang** (from 95 degrees, all of it from 115): it hangs from its hands, the hips swing out 0.28 leg lengths and
+    back in, and the feet come on as it swings in. `LeapHang` 0.6 s is added for that, spread evenly from the catch to the end
+    (`Leap::clock` turns seconds into the jump's own 0 to 1). The legs trail in the line of the jump until the hands are on.
+  - **Knees could flip over in one frame** during the push (a thigh turned 106 degrees; the preview's stick figure doesn't show a twist).
+    The knee's direction was blended in a straight line between the crouched one and the one from the poses around it, and went through
+    the leg's own line. It is turned round the leg now, always by way of the rock (`turnedBy`), and where the leg points about the way
+    the old thigh did, which says nothing about the bend, it is the crouched direction alone.
+  - **Round a corner that sticks out the hips jumped 70 cm in one frame.** Their straight path goes through the rock there, and they
+    were pushed out the nearest way, which changes from one face to the other deep inside the corner. The longer jump made it show. They
+    are pushed out the way the body faces now (`clear`), and so is a foot in the air.
+  - `run.sh jump`, all characters, at the new length: no bone turns 45 degrees or more in a frame on flat walls, 2 cases at corners
+    (the old jump at this length: 597). 14 of 360 jumps round a corner still put a knee 2 to 8 cm into it for a few frames.
+  - `run.sh jparity` and `jparity.js` compare six jumps between the mod and the preview, as `parity` does for climbing: they agree to
+    0.01 cm.
 
 - **Scenarios for recording (v0.80, on with `ClimbReplay` since v0.81; `native/film.h`, `tools/film/README.md`).** Found on the way: the HUD is the `UserWidget`s with
   `IsInViewport()`; `SetRenderOpacity(0)` hides them. The sky shows `DsNewSkyActor_BP_C.TimeOfDay` (seconds) when `PlayTime` is off and

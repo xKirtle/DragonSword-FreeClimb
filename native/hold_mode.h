@@ -20,6 +20,7 @@ struct HoldState
     double since = 1e9;                     // s since the rock was last looked at
     std::unique_ptr<hold::Climber> c, next; // next: where a climbing jump lands
     double leap = 0;                        // 0..1 of that jump
+    double leap_s = 0, over = 0;            // seconds into it; how much of an overhang it lands on (a guess until it's planned)
     hold::Leap jump;
     hold::V way{};                          // the way it goes
     static constexpr int LOOKING = -1, PLANNED = -2;
@@ -177,7 +178,8 @@ auto hold_leap(Frame& f) -> bool
 {
     hold::Climber& c = *H.c;
     double up = std::max(f.fwd, 0.6), size = std::hypot(up, f.right);
-    double far = hold::leapFar(f.right, up, CFG(ClimbJumpSpeed) * CFG(ClimbJumpTime) * c.G / 100, CFG(LeapHeight) * c.G);
+    const double longer = std::max(0.1, CFG(LeapFar));
+    double far = hold::leapFar(f.right, up, CFG(ClimbJumpSpeed) * CFG(ClimbJumpTime) * longer * c.G / 100, CFG(LeapHeight) * longer * c.G);
     auto path = H.rock->walk(H.rock->onto(c.carrier()), c.dirW({f.right / size, up / size, 0}), far);
     size_t good = 0;
     for (size_t i = 1; i < path.size(); ++i)
@@ -191,7 +193,8 @@ auto hold_leap(Frame& f) -> bool
     H.next = std::make_unique<hold::Climber>(c.rig, g_hold, H.rock.get(), path[good].p);
     H.way = hold::sub(path[good].p, path[0].p);
     H.jump = hold::Leap(H.body, H.way, c.rig, H.rock.get());
-    H.leap = H.plan_ms = 0, H.plan = H.plan_frames = 0;
+    H.leap = H.leap_s = H.plan_ms = 0, H.plan = H.plan_frames = 0;
+    H.over = hold::ramp(95, 115, std::acos(std::clamp(path[good].n[1], -1.0, 1.0)) / hold::RAD);
     return true;
 }
 
@@ -206,8 +209,8 @@ auto hold_tick(Frame& f, double dt) -> void
     if (f.drop) return hold_drop(f, C.normal * 150, "let go");
     if (f.jump && f.fwd < -0.5 && !H.c->topping) return hold_drop(f, C.normal * 450 + kUp * 380, "jumped off");
 
-    hold_look(f.ch, to_ue(H.body.carrier), 1.5, 400);      // as far as a jump goes, and its hands
-    if ((H.forget += dt) > 2) H.forget = 0, H.rock->forget(600);
+    hold_look(f.ch, to_ue(H.body.carrier), 1.5, 400 * std::max(1.0, CFG(LeapFar)));      // as far as a jump goes, and its hands
+    if ((H.forget += dt) > 2) H.forget = 0, H.rock->forget(600 * std::max(1.0, CFG(LeapFar)));
     double t0 = now_ms();
     if (f.jump && !H.next && !H.c->topping && stamina_left(f.st) >= CFG(StaminaJump) * 0.5 && hold_leap(f))
         set_climb_state(f.st, f.ch, kActionClimbJump);      // the game charges it once
@@ -228,8 +231,13 @@ auto hold_tick(Frame& f, double dt) -> void
             H.plan_ms += now_ms() - t0, ++H.plan_frames;
             if (H.plan == H.PLANNED && CFG(Debug) != 0) log("jump: worked out in " + std::to_string(H.plan_ms) + " ms over " + std::to_string(H.plan_frames) + " frames");
         }
-        H.leap += dt / std::max(0.2, CFG(LeapTime));
-        if (H.plan != H.PLANNED) H.leap = std::min(H.leap, hold::Leap::CROUCHED);
+        // (a longer jump takes longer, as the root of it, like a real one)
+        const double time = std::max(0.2, CFG(LeapTime)) * std::sqrt(std::max(0.1, CFG(LeapFar)));
+        auto clock = [&] { return hold::Leap::clock(H.leap_s, time, CFG(LeapCoil), CFG(LeapHang), H.over); };
+        if (H.plan == H.LOOKING || H.plan == H.PLANNED) H.over = H.jump.overhang();
+        H.leap_s += dt;
+        if (H.plan != H.PLANNED && clock() > hold::Leap::CROUCHED) H.leap_s -= dt;      // it waits at the bottom of the crouch
+        H.leap = std::max(H.leap, clock());
         H.body = H.jump.at(H.leap);
         if (H.leap >= 1) H.c = std::move(H.next), H.next.reset();
     }

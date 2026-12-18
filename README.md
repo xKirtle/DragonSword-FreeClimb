@@ -103,7 +103,7 @@ Needs the game on Steam with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0
 ## For developers
 
 - `FreeClimb/`: the mod's Lua script.
-- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump`, `steps`, `top`, `step`, `ledge` or `rock`).
+- `native/`: the C++ part; `native/test/` has tests that run without the game (`run.sh pose`, `round`, `jump`, `jparity`, `steps`, `top`, `step`, `ledge` or `rock`).
 - `prototype/`: the climbing in a browser page, with sliders, slopes, ledges and corners. Space does the climbing jump (`leap.js`, kept line by line with the mod's). Serve the folder with
   `python -m http.server --directory prototype` and open it.
 - `tools/`: install script, animation pipeline, in-game test bench, and scenarios for recording (`tools/film`).

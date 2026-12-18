@@ -262,7 +262,9 @@
       if (this.wall.key !== (Math.round(this.P.course) || 'slope ' + this.P.slope)) {
         const was = this.wall; this.wall = makeWall(this.P);
         if (was.scene || this.wall.scene) return this.reset(this.wall.start);
-        this.tiltWorld((parseFloat(this.wall.key.slice(6)) - parseFloat(was.key.slice(6))) * RAD);       // the slope was dragged: tip everything over with it
+        const by = parseFloat(this.wall.key.slice(6)) - parseFloat(was.key.slice(6));
+        if (Math.abs(by) > 12) return this.reset(this.wall.onto(this.tilted(this.F.o, by * RAD)));      // a slope button: a new start, where it was (tipped that far at once, the body would be inside the rock)
+        this.tiltWorld(by * RAD);       // the slope was dragged: tip everything over with it
       }
       // the frame is carried by a point at hip distance from the rock (the mod's capsule), so it glides past ledges and
       // corners instead of catching in them; the frame's origin is straight in from it
@@ -290,6 +292,7 @@
       for (const m of L) { onto(m.hold); if (m.swing) onto(m.swing.goal); m.eff = this.toLocal(m.effW); }
       this.Qh = this.drawn();
     }
+    tilted(v, a) { const c = Math.cos(a), k = Math.sin(a); return [v[0], v[1] * c + v[2] * k, v[2] * c - v[1] * k]; }
     tiltWorld(a) {
       const c = Math.cos(a), k = Math.sin(a), r = (v) => [v[0], v[1] * c + v[2] * k, v[2] * c - v[1] * k], F = this.F;
       this.F = { o: r(F.o), n: r(F.n), u: r(F.u), side: r(F.side) };

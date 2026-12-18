@@ -95,7 +95,10 @@ namespace
         {"ClimbJumpSpeed", 520},   // cm/s during a climb jump
         {"ClimbJumpTime", 0.35},   // s
         {"LeapHeight", 2.6},       // leg lengths a jump goes straight up with HoldClimbing (to the side: the two above)
-        {"LeapTime", 0.9},         // s it takes; 6 to watch it slowly
+        {"LeapFar", 1.5},          // times both of those: how long a jump is. It takes the root of this longer
+        {"LeapTime", 0.9},         // s it takes (with LeapFar 1); 6 to watch it slowly
+        {"LeapCoil", 0.2},         // s more for the crouch before it (on an overhang up to 0.75 more of this)
+        {"LeapHang", 0.6},         // s more hanging from the hands and swinging, landing on an overhang
         {"AttachDelay", 0.2},      // s of pushing into a wall from the ground before grabbing it
         {"ReachDistance", 45},     // cm beyond the capsule radius a wall is grabbed from
         {"WallGap", 8},            // cm between capsule and wall while climbing

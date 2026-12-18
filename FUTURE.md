@@ -10,3 +10,6 @@ Ideas that are not being worked on yet. What has been tried and found is in [FIN
 - **The first leg over the top** still opens wide to the side; only the second was changed in v0.85.
 - **The climbing jump at ledges.** Jumping up past a ledge, knees and elbows pass through the rock for much of the flight (the same in
   the mod and in the preview; on a plain wall, never). Seen 2026-12-17, not looked into.
+- **The climbing jump round a corner that sticks out.** In `run.sh jump`, 14 of 360 such jumps put the trailing knee 2 to 8 cm into
+  the corner for a few frames of the flight (Logan the most). Opening the knee sideways doesn't help there: the rock is on that side.
+  Not watched in game yet (2026-12-18).
