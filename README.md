@@ -40,13 +40,28 @@ tests compare them to a fraction of a millimetre.
 The clips below are recorded from that page ([`prototype/`](prototype)). Blue is the left side, orange the right; the rings
 show where a hand or foot is about to go.
 
-| | |
-| --- | --- |
-| **A vertical wall**: up, sideways, diagonally<br>![Climbing a vertical wall](docs/preview/wall.gif) | **An overhang** of 125 degrees, seen from the side<br>![Climbing an overhang](docs/preview/overhang.gif) |
-| **Around corners**<br>![Climbing around corners](docs/preview/corners.gif) | **Past a ledge** in the middle of a wall<br>![Climbing past a ledge](docs/preview/ledge.gif) |
-| **Over the top** onto level ground<br>![Climbing over the top](docs/preview/top.gif) | **The jump**: up, then sideways<br>![The climbing jump](docs/preview/jump.gif) |
-| **The jump on an overhang**: the body hangs from the hands and swings in<br>![The climbing jump on an overhang](docs/preview/jumpoverhang.gif) | **A jump that reaches the top** catches the edge and goes on over<br>![A jump that catches the top edge](docs/preview/jumptop.gif) |
-| **A small character** on a 75 degree slope: same code, the character's own proportions<br>![A small character on a slope](docs/preview/small.gif) | |
+<table>
+<tr>
+<td width="50%" valign="top"><b>A vertical wall</b>: up, sideways, diagonally<br><img src="docs/preview/wall.gif" alt="Climbing a vertical wall" width="100%"></td>
+<td width="50%" valign="top"><b>An overhang</b> of 125 degrees, seen from the side<br><img src="docs/preview/overhang.gif" alt="Climbing an overhang" width="100%"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>Around corners</b><br><img src="docs/preview/corners.gif" alt="Climbing around corners" width="100%"></td>
+<td width="50%" valign="top"><b>Past a ledge</b> in the middle of a wall<br><img src="docs/preview/ledge.gif" alt="Climbing past a ledge" width="100%"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>Over the top</b> onto level ground<br><img src="docs/preview/top.gif" alt="Climbing over the top" width="100%"></td>
+<td width="50%" valign="top"><b>The jump</b>: up, then sideways<br><img src="docs/preview/jump.gif" alt="The climbing jump" width="100%"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>The jump on an overhang</b>: the body hangs from the hands and swings in<br><img src="docs/preview/jumpoverhang.gif" alt="The climbing jump on an overhang" width="100%"></td>
+<td width="50%" valign="top"><b>A jump that reaches the top</b> catches the edge and goes on over<br><img src="docs/preview/jumptop.gif" alt="A jump that catches the top edge" width="100%"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>A small character</b> on a 75 degree slope: same code, the character's own proportions<br><img src="docs/preview/small.gif" alt="A small character on a slope" width="100%"></td>
+<td width="50%"></td>
+</tr>
+</table>
 
 To try it yourself: `python -m http.server --directory prototype`, then open the address it prints.
 
