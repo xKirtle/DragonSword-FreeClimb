@@ -532,6 +532,23 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     The stop is sharp (full speed up to the limit, none a degree past it). It used to fade from 4 degrees before
     to 2 past, down to an eighth of the speed: on rock leaning 128 to 131 that was a crawl at 14 cm/s, taken for slow
     motion, at the full cost in stamina until she fell. Held at the limit she now costs what hanging does.
+- **Found on a tower's stonework (18 Dec 2026), all three seen in game:**
+  - *A wall that leans back couldn't be grabbed.* The grab looks for the wall with a line forward from the chest; with
+    the feet against a slope of 60 degrees the rock is 82 cm away there, past the reach of 73. It now also looks from
+    the middle of the capsule's round bottom, where it touches. Slopes of about 55 to 65 degrees were affected.
+  - *A top of laid stone wasn't climbed onto.* The move over the top wanted level ground at five spots within 25 cm of
+    each other; blocks 22 cm high and their upright faces failed it, depending on where the hands landed. Now only
+    the two spots where the body comes up must be level; further in and to the sides a step of up to 0.35 leg counts
+    as ground. A low step further in is no longer taken for a wall behind a narrow ledge, and with both hands
+    already flat and a step right behind them she stands where the hands are.
+  - *Two courses of stone jutting 47 cm out, one above the other:* she squats on the first lip with the feet at hip
+    height for 2 to 4 s (the prototype shows it too: scene 5). Open. Tried and dropped: a jump of her own when stuck
+    (never fires in the prototype at 1 s, slows the climb at 0.6 s), and feet preferring ledge tops (the hands are on
+    the top the feet would want).
+  - Tools from this: with Debug on the log says why a grab or the move over the top was refused, and a file
+    `sight.go` in the mod's folder also writes `rock_profile.txt`, a cut through the rock in front of a climbing
+    character, as the climbing sees it and as the game's simple shapes have it. Scenes 4 and 5 of the prototype are
+    built from two such cuts.
 - **Holds belong to the world, not to the body's frame.** The frame turns with the rock around the body (5/s), and
   holds, swing targets and the angle of each planted hand and foot are brought into it every step (`follow()`).
 - **The only question asked of the rock is `wall.at(p)`**: how far is p from it, and which way is out (in the mod, a

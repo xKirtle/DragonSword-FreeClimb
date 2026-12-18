@@ -88,7 +88,7 @@ const inputs = {};
       if (g === 'Slope') {
         const row = document.createElement('div'); row.className = 'row'; row.id = 'slopes'; box.append(row);
         for (const a of [45, 55, 70, 90, 110, 125]) { const b = document.createElement('button'); b.textContent = a + '°'; b.dataset.slope = a; b.onclick = () => { P.slope = a; P.course = 0; syncUI(); save(); }; row.append(b); }
-[['Changing slopes', 1], ['Corners', 2], ['Ledges and top', 3]].forEach(([name, n]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.scene = n; b.onclick = () => { P.course = n; autoT = 0; syncUI(); save(); }; row.append(b); });
+[['Changing slopes', 1], ['Corners', 2], ['Ledges and top', 3], ['Stonework top', 4], ['Two courses', 5]].forEach(([name, n]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.scene = n; b.onclick = () => { P.course = n; autoT = 0; syncUI(); save(); }; row.append(b); });
       }
     }
     const l = document.createElement('label'); l.className = 's'; l.title = hint;

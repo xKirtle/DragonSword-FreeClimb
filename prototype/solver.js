@@ -16,7 +16,7 @@
   const SETTINGS = [
     // key, label, default, min, max, group, what it does
     ['slope', 'Slope', 90, 35, 155, 'Slope', 'Degrees. 50 = about the steepest walkable ground, 90 = vertical, more = overhang'],
-    ['course', 'Scene', 0, 0, 3, 'Slope', '0 = one slope, 1 = changing slopes, 2 = corners, 3 = ledges and the top'],
+    ['course', 'Scene', 0, 0, 5, 'Slope', '0 = one slope, 1 = changing slopes, 2 = corners, 3 = ledges and the top, 4 and 5 = stonework recorded in the game: its top, and two courses jutting out'],
     ['adapt', 'Posture follows slope', 1, 0, 1.5, 'Slope', '0 = the same posture on every slope'],
     ['steepest', 'Steepest climbable', 140, 95, 155, 'Slope', 'Degrees. Beyond this the climber can hold on and climb down, but not go further'],
     ['speed', 'Speed', 1, 0.3, 2, 'Rhythm', 'Leg lengths climbed per second'],
@@ -88,6 +88,7 @@
   // turtle line: [length, direction in degrees] from a start; direction 0 = along the first axis, + = toward the viewer
   const turtle = (from, legs) => { const out = [from]; for (const [l, a] of legs) { const p = out[out.length - 1]; out.push([p[0] + l * Math.cos(a * RAD), p[1] + l * Math.sin(a * RAD)]); } return out; };
   const FAR = 6000;
+  const keyOf = (P) => { const scene = Math.round(P.course); return scene ? scene : 'slope ' + P.slope; };
   const LINES = {
     0: (P) => { const t = P.slope * RAD, u = [Math.sin(t), -Math.cos(t)]; return [[-FAR * u[0], -FAR * u[1]], [FAR * u[0], FAR * u[1]]]; },
     1: () => {
@@ -103,6 +104,10 @@
     },
     // from the side, going up: a jutting ledge, a step back, a narrow ledge, a ramp, then over the top onto level ground
     3: () => turtle([-FAR, 0], [[FAR + 330, 0], [30, 90], [28, 0], [48, -90], [300, 0], [40, -90], [260, 0], [16, 90], [14, 0], [16, -90], [220, -15], [160, 8], [FAR, -90]]),
+    // recorded in the game (rock_profile.txt), a tower's stonework. Its top: a 60 degree slope, an upright coping with a groove, a level top with a step
+    4: () => { const a = -30, u = [Math.cos(a * RAD), Math.sin(a * RAD)]; return turtle([-FAR * u[0], -FAR * u[1]], [[FAR + 300, a], [45, 0], [13, -90], [20, 0], [16, 90], [30, -3], [8, -45], [80, -90], [22, 0], [55, -90], [FAR, -90]]); },
+    // and its foot: an upright wall, a course jutting 47 cm out, a groove, a second course, a ledge 95 deep, then the 60 degree slope
+    5: () => turtle([-FAR, 0], [[FAR + 300, 0], [47, 90], [43, 0], [30, -90], [34, 0], [30, 90], [50, 0], [95, -90], [500, -30], [FAR, -90]]),
   };
   const curves = {};
   function makeCurve(key, pts) {
@@ -136,7 +141,7 @@
     return (curves[key] = { at, point, arc });
   }
   function makeWall(P) {
-    const scene = Math.round(P.course), key = scene ? scene : 'slope ' + P.slope, above = scene === 2;
+    const scene = Math.round(P.course), key = keyOf(P), above = scene === 2;
     if (!scene) delete curves[key];
     const line = makeCurve(key, LINES[scene](P));
     const bump = (p) => P.bumps * (0.5 * Math.sin(p[0] * 0.021 + 1.3 * Math.sin(p[1] * 0.011) + p[2] * 0.017) + 0.35 * Math.sin(p[1] * 0.033 + p[0] * 0.014 + p[2] * 0.023 + 2)
@@ -259,7 +264,7 @@
     // ---- move the frame with the body, turn it with the rock, and bring the holds into it
     follow(dt) {
       const A = this.A, G = this.G, T = this.rig.torso, F = this.F, S = this.s, L = this.limbs;
-      if (this.wall.key !== (Math.round(this.P.course) || 'slope ' + this.P.slope)) {
+      if (this.wall.key !== keyOf(this.P)) {
         const was = this.wall; this.wall = makeWall(this.P);
         if (was.scene || this.wall.scene) return this.reset(this.wall.start);
         const by = parseFloat(this.wall.key.slice(6)) - parseFloat(was.key.slice(6));
@@ -645,16 +650,21 @@
       // the hands may still be on the bend of a rounded edge: the ground to stand on begins a little further on
       const fits = () => {
         stand = ground(0.22 * G, 0);
-        for (const [f, x] of [[0.22, 0], [0.05, 0], [0.5, 0], [0.22, 0.3], [0.22, -0.3]]) { const q = ground(f * G, x * G); if (q.n[1] < 0.63 || Math.abs(q.p[1] - stand.p[1]) > 25) return false; }
+        // (level where the body comes up; further in and to the sides a block to step on or over is ground too: a top of
+        // laid stone has steps in it, and their upright faces)
+        const step = Math.max(25, 0.35 * G);
+        for (const [f, x] of [[0.22, 0], [0.05, 0], [0.5, 0], [0.22, 0.3], [0.22, -0.3]]) { const q = ground(f * G, x * G), near = f < 0.3 && !x; if ((near && q.n[1] < 0.63) || Math.abs(q.p[1] - stand.p[1]) > (near ? 25 : step)) return false; }
         return true;
       };
       let found = fits();
+      // or the hands are already well in on level ground, with a step right behind them: then she stands where they are
+      if (!found && Math.min(L[HL].hold.n[1], L[HR].hold.n[1]) > 0.9) { const was = edge; edge = add(ground(-0.22 * G, 0).p, [0, 2, 0]); found = fits(); if (!found) edge = was; }
       for (let i = 0; i < 4 && !found; i++) { edge = add(ground(0.1 * G, 0).p, [0, 2, 0]); found = fits(); }
       if (!found || (stand.n[1] < N[1] + 0.1 && N[1] < 0.85)) return;       // a ledge is flatter than the rock below it: not just further up an even slope
       const body = this.toWorld(this.pose.pelvis);
       for (const l of [HL, HR]) if (stand.p[1] - L[l].hold.w[1] > 0.7 * this.A) return;   // one hand may still hold the edge itself, but not the wall below
       if (stand.p[1] - body[1] > 0.55 * G || len(sub(stand.p, body)) > G) return;   // close enough to step up to
-      for (const f of [0.22, 0.55]) for (const h of [0.5, 1, 1.5]) if (W.dist(add(ground(f * G, 0).p, [0, h * G, 0])) < 0.35 * G) return;   // headroom, and room to walk off: a narrow ledge is climbed past
+      for (const f of [0.22, 0.55]) for (const h of [0.5, 1, 1.5]) if ((f < 0.3 || h > 0.6) && W.dist(add(ground(f * G, 0).p, [0, h * G, 0])) < 0.35 * G) return;   // headroom, and room to walk off: a narrow ledge is climbed past (a low step further in is no wall)
       // the higher foot pushes, the lower one comes up first
       const foothold = (l) => (L[l].swing ? L[l].swing.goal : L[l].hold).w[1], first = foothold(FL) < foothold(FR) ? FL : FR, hips = this.toWorld(this.pose.pelvis), back = sub(this.toWorld(this.pose.chest), hips);
       // the first foot comes down outside the hand on its side, with room for the knee beside the arm; the other foot closes up to it

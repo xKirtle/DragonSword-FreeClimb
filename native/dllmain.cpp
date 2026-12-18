@@ -1737,6 +1737,18 @@ namespace
         }
         double reach = f.radius + CFG(ReachDistance);
         Hit h;
+        // (Debug: why a wall that is pushed into isn't taken, twice a second at most)
+        static double said = 0;
+        said += dt;
+        auto no = [&](const char* what, const Hit& x) {
+            if (CFG(Debug) == 0 || said < 0.5) return;
+            said = 0;
+            char b[256];
+            std::snprintf(b, sizeof b, "no grab (%s): %s, normal %.2f,%.2f,%.2f, %.0f cm off, pushing into it %.2f; reach %.0f, mode %u/%u", what,
+                          x.hit ? "hit" : "nothing there", x.normal.x, x.normal.y, x.normal.z, x.hit ? len(x.point - f.loc) : 0.0,
+                          x.hit ? dot(f.wish, -flat(x.normal)) : 0.0, reach, mode, custom);
+            log(b);
+        };
         // Standing on a slope too steep to walk up, and pushing uphill: climb the slope itself.
         Hit under = mode == MOVE_Walking ? see(f.ch, f.loc, f.loc - kUp * (f.half_height + 30)) : Hit{};
         if (wall_ok(under) && dot(f.wish, -flat(under.normal)) >= 0.6)
@@ -1746,20 +1758,31 @@ namespace
         }
         if (!h.hit)
         {
-            V3 chest = f.loc + kUp * (f.half_height * 0.3);
+            double at_z = f.half_height * 0.3;
+            V3 chest = f.loc + kUp * at_z;
             Hit w = see(f.ch, chest, chest + f.wish * reach);
             if (!wall_ok(w) || dot(f.wish, -flat(w.normal)) < 0.6)
             {
+                // A wall that leans back is out of reach at the chest while the feet are against it (60 degrees: 82 cm
+                // away there). So also from where the capsule touches it, at the middle of its round bottom.
+                at_z = -(f.half_height - f.radius);
+                V3 low = f.loc + kUp * at_z;
+                if (Hit l = see(f.ch, low, low + f.wish * reach); wall_ok(l) && dot(f.wish, -flat(l.normal)) >= 0.6) w = l;
+            }
+            if (!wall_ok(w) || dot(f.wish, -flat(w.normal)) < 0.6)
+            {
+                no("at the chest", w);
                 C.hold = 0;
                 return;
             }
             // Tall enough: a wall at head height too. Lower things are the game's to vault or step over.
             // A slope leans back as it rises: at head height it's further away, by rise * nz / sqrt(1 - nz^2).
-            double rise = f.half_height * 0.6, nz = std::clamp(w.normal.z, 0.0, 0.95);
+            double rise = f.half_height * 0.9 - at_z, nz = std::clamp(w.normal.z, 0.0, 0.95);
             double lean = std::min(250.0, rise * nz / std::sqrt(1 - nz * nz));
             V3 head = f.loc + kUp * (f.half_height * 0.9);
-            if (!wall_ok(see(f.ch, head, head - flat(w.normal) * (reach + lean + 10))))
+            if (Hit top = see(f.ch, head, head - flat(w.normal) * (reach + lean + 10)); !wall_ok(top))
             {
+                no("at the head", top);
                 C.hold = 0;
                 return;
             }
@@ -1768,6 +1791,7 @@ namespace
             h = see(f.ch, f.loc, f.loc - w.normal * (f.radius + f.half_height));
             if (!wall_ok(h))
             {
+                no("along the wall's normal", h);
                 C.hold = 0;
                 return;
             }
@@ -1783,7 +1807,11 @@ namespace
         C.hold = 0;
         if (holds)
         {
-            if (!hold_start(f, h.normal)) return;
+            if (!hold_start(f, h.normal))
+            {
+                no("no place for the hands and feet", h);
+                return;
+            }
             C.state = State::Holding;
             C.character = f.ch, C.ref = FWeakObjectPtr(f.ch);
             C.normal = norm(h.normal);
@@ -2846,11 +2874,34 @@ namespace
         log(std::string("bench: finished (") + why + ")");
     }
 
+    // Debug, with the survey ("sight.go"): the rock in front of the character as a cut through it, straight into the wall.
+    // Into rock_profile.txt in the mod's folder: lines into the wall at every 5 cm of height, and lines down at every 5 cm
+    // in, each as the climbing sees it and as the game's simple shapes have it. For rebuilding a place in the prototype.
+    auto rock_profile(UObject* ch, const V3& at_) -> void
+    {
+        V3 in = C.state != State::Idle ? -flat(C.normal) : V3{};
+        if (len(in) < 0.1) return log("profile: only while climbing");
+        in = norm(in);
+        FILE* fh = _wfopen((mod_dir() + L"\\rock_profile.txt").c_str(), L"w");
+        if (!fh) return;
+        fprintf(fh, "# at %.0f %.0f %.0f, into the wall %.3f %.3f, the wall's normal z %.2f\n", at_.x, at_.y, at_.z, in.x, in.y, C.normal.z);
+        auto put = [&](const char* kind, double a, const V3& from, const V3& to) {
+            const Hit s = see(ch, from, to), t = trace(ch, from, to);
+            auto along = [&](const Hit& h) { return h.hit ? dot(h.point - at_, in) : 9999.0; };
+            fprintf(fh, "%s %.0f   seen %.1f %.1f nz %.2f   simple %.1f %.1f nz %.2f\n", kind, a, along(s), s.hit ? s.point.z - at_.z : 9999.0, s.hit ? s.normal.z : 0.0,
+                    along(t), t.hit ? t.point.z - at_.z : 9999.0, t.hit ? t.normal.z : 0.0);
+        };
+        for (double z = -200; z <= 400; z += 5) put("in", z, at_ + kUp * z - in * 150, at_ + kUp * z + in * 500);
+        for (double x = -100; x <= 500; x += 5) put("down", x, at_ + in * x + kUp * 400, at_ + in * x - kUp * 250);
+        fclose(fh);
+        log("profile: written to rock_profile.txt");
+    }
+
     // Before the climb logic: replace the input with the script's
     auto film_walk(Frame& f) -> void;
     auto bench_input(Frame& f, double dt) -> void
     {
-        if (std::exchange(g_sight_go, false)) sight_survey(f.ch, g_sight_there ? g_sight_from : location(f.ch));
+        if (std::exchange(g_sight_go, false)) sight_survey(f.ch, g_sight_there ? g_sight_from : location(f.ch)), rock_profile(f.ch, location(f.ch));
         if (CFG(BenchGo) != 0 && !B.on)
         {
             CFG(BenchGo) = 0;
@@ -3447,6 +3498,15 @@ namespace
                 snprintf(buf, sizeof buf, "hold climbing: %.2f ms looking, %.2f ms solving per frame over %d; %zu places known, %d traces so far, strain %.2f",
                          H.look_ms / H.frames, H.solve_ms / H.frames, H.frames, H.rock->disc_count(), H.rock->rays, H.c ? H.c->strain : 0.0);
                 log(buf);
+                if (H.c)
+                {
+                    const auto& L = H.c->limbs;
+                    snprintf(buf, sizeof buf, "hold climbing: over the top %s%s; hands on rock tilted %.2f %.2f, %s %s; feet %s %s; the frame's normal up %.2f",
+                             H.c->topping ? "under way" : "not started: ", H.c->topping ? "" : (*H.c->top_no ? H.c->top_no : "not asked"),
+                             L[0].hold.n[1], L[1].hold.n[1], L[0].swinging ? "moving" : "held", L[1].swinging ? "moving" : "held",
+                             L[2].swinging ? "moving" : "held", L[3].swinging ? "moving" : "held", H.c->F.n[1]);
+                    log(buf);
+                }
             }
             H.look_ms = H.solve_ms = 0, H.frames = 0;
         }

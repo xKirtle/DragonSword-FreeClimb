@@ -255,6 +255,7 @@ namespace hold
         Posture B{};
         double pace = 1, Q[2]{}, moved[2]{}, vel[2]{};
         bool stuck = false;                 // too steep to go on the way the stick points
+        const char* top_no = "";            // (debug, the mod only: why the move over the top didn't start)
         bool done = false;              // standing on top
         Limb limbs[4];
         Pose pose;
@@ -890,7 +891,9 @@ namespace hold
         void startTop()
         {
             Limb* L = limbs;
-            if (L[HL].swinging || L[HR].swinging || std::max(L[HL].hold.n[1], L[HR].hold.n[1]) < 0.3) return;
+            top_no = "";
+            if (L[HL].swinging || L[HR].swinging) return void(top_no = "a hand is moving");
+            if (std::max(L[HL].hold.n[1], L[HR].hold.n[1]) < 0.3) return void(top_no = "no hand on level rock");
             V N = F.n, U = F.u, fwd = norm({U[0] * N[1] - N[0], 0, U[2] * N[1] - N[2]}), side = cross(UP, mul(fwd, -1)), rim = mul(add(L[HL].hold.w, L[HR].hold.w), 0.5);
             auto ground = [&](double f, double x) -> Place { V p = wall->onto(add(add(rim, mul(fwd, f)), add(mul(side, x), {0, 3, 0}))); return {p, wall->at(p).n}; };
             // the hands may still be on the bend of a rounded edge: the ground to stand on begins a little further on
@@ -898,16 +901,29 @@ namespace hold
             auto fits = [&]() {
                 const double spots[5][2] = {{0.22, 0}, {0.05, 0}, {0.5, 0}, {0.22, 0.3}, {0.22, -0.3}};
                 stand = ground(0.22 * G, 0);
-                for (auto& q : spots) { Place g = ground(q[0] * G, q[1] * G); if (g.n[1] < 0.63 || std::abs(g.p[1] - stand.p[1]) > 25 || !wall->known(g.p)) return false; }
+                // (level where the body comes up; further in and to the sides a block to step on or over is ground too: a top of
+                // laid stone has steps in it, and their upright faces)
+                const double step = std::max(25.0, 0.35 * G);
+                for (auto& q : spots)
+                {
+                    Place g = ground(q[0] * G, q[1] * G);
+                    const bool near_ = q[0] < 0.3 && q[1] == 0;
+                    if (!wall->known(g.p)) return top_no = "ground behind the hands not looked at yet", false;
+                    if (near_ && g.n[1] < 0.63) return top_no = "ground behind the hands too steep", false;
+                    if (std::abs(g.p[1] - stand.p[1]) > (near_ ? 25 : step)) return top_no = "ground behind the hands not level: a step or a drop", false;
+                }
                 return true;
             };
             bool found = fits();
+            // or the hands are already well in on level ground, with a step right behind them: then she stands where they are
+            if (!found && std::min(L[HL].hold.n[1], L[HR].hold.n[1]) > 0.9) { const V was = rim; rim = add(ground(-0.22 * G, 0).p, {0, 2, 0}); found = fits(); if (!found) rim = was; }
             for (int i = 0; i < 4 && !found; i++) rim = add(ground(0.1 * G, 0).p, {0, 2, 0}), found = fits();
-            if (!found || (stand.n[1] < F.n[1] + 0.1 && F.n[1] < 0.85)) return;     // a ledge is flatter than the rock below it: not just further up an even slope
+            if (!found) return;
+            if (stand.n[1] < F.n[1] + 0.1 && F.n[1] < 0.85) return void(top_no = "not flatter than the rock below");     // a ledge is flatter than the rock below it: not just further up an even slope
             V body = toWorld(pose.pelvis);
-            for (int l : {HL, HR}) if (stand.p[1] - L[l].hold.w[1] > 0.7 * A) return;       // one hand may still hold the edge itself, but not the wall below
-            if (stand.p[1] - body[1] > 0.55 * G || len(sub(stand.p, body)) > 1.0 * G) return;   // close enough to step up to
-            for (double f : {0.22, 0.55}) for (double h : {0.5, 1.0, 1.5}) if (wall->dist(add(ground(f * G, 0).p, {0, h * G, 0})) < 0.35 * G) return;   // headroom, and room to walk off: a narrow ledge is climbed past
+            for (int l : {HL, HR}) if (stand.p[1] - L[l].hold.w[1] > 0.7 * A) return void(top_no = "a hand is far below the ledge");       // one hand may still hold the edge itself, but not the wall below
+            if (stand.p[1] - body[1] > 0.55 * G || len(sub(stand.p, body)) > 1.0 * G) return void(top_no = "the body is too far from the ledge");   // close enough to step up to
+            for (double f : {0.22, 0.55}) for (double h : {0.5, 1.0, 1.5}) if ((f < 0.3 || h > 0.6) && wall->dist(add(ground(f * G, 0).p, {0, h * G, 0})) < 0.35 * G) return void(top_no = "no room above the ledge");   // headroom, and room to walk off: a narrow ledge is climbed past (a low step further in is no wall)
             // the higher foot pushes, the lower one comes up first
             auto foothold = [&](int l) { return L[l].swinging ? L[l].swing.goal.w[1] : L[l].hold.w[1]; };
             int first = foothold(FL) < foothold(FR) ? FL : FR;
