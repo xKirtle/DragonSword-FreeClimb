@@ -576,6 +576,10 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     - Once a second while climbing, why the move over the top hasn't started.
     - After those, `in the way, of any kind`: what a capsule the character's size meets along the push, of every
       collision type, but only what blocks characters (with its type and the point hit).
+    - An empty file `depth.go` in the mod's folder, while climbing (`depth.h`): how far the drawn wall is from its
+      collision. A camera of the mod's own, 1 m out, draws only the thing held (64 x 64, depth); each pixel is set
+      against the climbing's line along the same ray, into `depth_profile.txt` (cm, every 4th pixel). Costs nothing
+      unless asked: 0.2 ms to draw and 2.6 to 2.9 ms to read back (18 to 100 ms the first time in a session).
     - An empty file `sight.go` in the mod's folder lists the components the climbing refuses nearby and writes
       `rock_profile.txt`: a cut through the rock in front of the character, every 5 cm, seen and simple. Climbing, it
       looks into the wall; on foot, the way last pushed. Scenes 4 and 5 of the prototype are built from two such cuts.
@@ -600,7 +604,12 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     WorldStatic, was grabbed). `IncludeDynamic = 1` didn't help: it only widens the plain traces, and then every
     volume the character stands in (weather, water, places) is hit at 0 cm. Now (`ClimbBlockingDynamic`, on) the
     climbing also looks at WorldDynamic, and takes such a thing only where it is drawn and blocks characters.
-    Grabbed and held in game. Its collision stands a little in front of the drawn stone: the hands hang short of it.
+    Grabbed and held in game. Its collision is a box well in front of the carving: the hands hang short of it.
+    Measured with `depth.go` on a pillar: the drawn stone 20 to 40 cm behind the collision (mean 28, most 42), in
+    the shapes of its panels and frames, and within a few cm only at the box's side. The detailed shape of these
+    meshes is that box too, so no line finds the carving. Hands could reach it only with the body inside the
+    collision: left as it is (the user, v0.88; FAQ.md says why). Reading the mesh's triangles isn't an option either:
+    a shipped game usually keeps no copy of them for the CPU.
 - **Holds belong to the world, not to the body's frame.** The frame turns with the rock around the body (5/s), and
   holds, swing targets and the angle of each planted hand and foot are brought into it every step (`follow()`).
 - **The only question asked of the rock is `wall.at(p)`**: how far is p from it, and which way is out (in the mod, a

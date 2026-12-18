@@ -52,6 +52,7 @@
 #include <memory>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -470,7 +471,7 @@ namespace
 
     auto narrow(const std::wstring& w) -> std::string;
     #include "sight.h"
-    bool g_sight_go = false, g_sight_there = false;
+    bool g_sight_go = false, g_sight_there = false, g_depth_go = false;
     V3 g_last_wish{};                                       // the way last pushed while not climbing: the rock recorder looks that way
     V3 g_sight_from;
 
@@ -1913,6 +1914,11 @@ namespace
             DeleteFileW(look.c_str());
             g_sight_go = true;
         }
+        if (std::wstring look = mod_dir() + L"\\depth.go"; GetFileAttributesW(look.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            DeleteFileW(look.c_str());
+            g_depth_go = true;
+        }
     }
 
     auto bench_stop(const char* why) -> void
@@ -1922,6 +1928,8 @@ namespace
         if (B.stamina_mode >= 0) CFG(StaminaMode) = B.stamina_mode, B.stamina_mode = -1;
         log(std::string("bench: finished (") + why + ")");
     }
+
+    #include "depth.h"
 
     // Debug, with the survey ("sight.go"): the rock in front of the character as a cut through it, straight into the wall.
     // Into rock_profile.txt in the mod's folder: lines into the wall at every 5 cm of height, and lines down at every 5 cm
@@ -1950,6 +1958,11 @@ namespace
     auto film_walk(Frame& f) -> void;
     auto bench_input(Frame& f, double dt) -> void
     {
+        if (std::exchange(g_depth_go, false))
+        {
+            if (C.state == State::Idle) log("depth: only while climbing");
+            else depth_probe(f.ch, location(f.ch) + kUp * (float_call(G.capsule_half_height, f.capsule) * 0.3), C.normal);
+        }
         if (std::exchange(g_sight_go, false)) sight_survey(f.ch, g_sight_there ? g_sight_from : location(f.ch)), rock_profile(f.ch, location(f.ch));
         if (CFG(BenchGo) != 0 && !B.on)
         {
