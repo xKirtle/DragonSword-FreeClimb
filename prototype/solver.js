@@ -363,7 +363,7 @@
           let d = [q[0] - root[0], q[1] - root[1]], D = Math.hypot(d[0], d[1]);
           if (D > rMax) q = [root[0] + (d[0] * rMax) / D, root[1] + (d[1] * rMax) / D];
           if (isHand(l)) q[1] = Math.max(q[1], body[1] + r.torso - 0.15 * this.A);
-          else q[1] = Math.min(q[1], root[1] - 0.3 * this.G);
+          else q[1] = Math.min(q[1], root[1] - 0.3 * this.G, this.edge ? -0.3 * this.G : 1e9);      // at an edge also below where the hips are now: the body slows there and doesn't get where it was going, and the foot ended up at hip height
         }
         return q;
       };
@@ -515,7 +515,7 @@
           if (this.rest > 0.5 || P.holds >= 0.5) return true;
           const to = this.pickHold(l, dir, air);
           // up past a ledge: one big step with a foot, not a few small ones, and never higher than a hand
-          if (!isHand(l) && this.edge && dir[1] > 0.3 && (len(sub(to.w, this.limbs[l].hold.w)) < 0.6 * this.G || to.w[1] > under())) return false;
+          if (!isHand(l) && this.edge && dir[1] > 0.3 && (len(sub(to.w, this.limbs[l].hold.w)) < 0.4 * this.G || to.w[1] > under())) return false;
           return this.gain[l] > P.minStep * this.A * ramp(0.2, 0.7, Math.abs(dir[1]));
         };
         // near a ledge: rather than bring a foot up close under the hands, a hand that can goes up first
@@ -621,7 +621,10 @@
         const off = Math.sin(Math.PI * Math.pow(clamp(w.t, 0, 1), 0.8)) * P.lift * (isHand(m.id) ? this.A : this.G * 0.75) * (0.35 + 0.65 * far);
         // passing the shoulder, a hand stays close to the rock: lifted there, the arm would fold flat
         const sh = this.pose.limbs[m.id].root, near = isHand(m.id) ? mix(0.3, 1, ramp(0.2, 0.7, Math.hypot(here[0] - sh[0], here[1] - sh[1]) / this.A)) : 1;
+        const raw = p;
         for (let i = 0; i < 3; i++) { const c = this.wall.at(p); if (c.d < off * near) p = add(p, mul(c.n, off * near - c.d)); }   // at least that far off the rock
+        // (round a sharp corner the nearest rock changes from one face to the other between two frames, and the hand or foot jumped a third of a limb: eased)
+        w.push = w.push ? lerp(w.push, sub(p, raw), decay(20, dt)) : sub(p, raw); p = add(raw, w.push);
         m.pos = this.toLocal(p);
         m.off = this.dirL(lerp(w.from.off, w.goal.off, e)); m.tip = this.dirL(lerp(w.from.tip, w.goal.tip, e));
         if (w.t >= 1) { m.hold = w.goal; m.pos = m.hold; m.off = this.dirL(m.hold.off); m.tip = this.dirL(m.hold.tip); m.swing = null; }

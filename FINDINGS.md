@@ -550,6 +550,14 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     into it. The lean now gives way until chest and head are clear. And a knee is aimed up and into the wall: with a
     foot on a lip straight in front of the hip the thigh pointed up along the chest. A thigh now keeps 60 degrees from
     the chest, the knee opening to the side (thigh past that limit: 14.3% of leg time to 1.5% on the two courses).
+  - *Feet at a ledge, and a blink.* A foot's place was limited to 0.3 leg below where the hips would be when it
+    lands; near a ledge the body slows and never gets there, so the foot landed at hip height. At an edge it is now
+    also 0.3 leg below where the hips are, and a foot may step 0.4 leg there (was 0.6: with the new limit alone feet
+    waited for a step big enough and one character no longer got up). 40 characters: crawling on the ledge scene
+    1.4 to 0.7 s, a foot at hip height 3.0 to 2.4 s; the feet stand wider at times. On a course that juts out a foot
+    on the lip near hip height stays: the wall below is out of a leg's reach once the hips are round the lip.
+    The blink: a swinging hand or foot is pushed off the nearest rock, and at a sharp corner the nearest face changes
+    between two frames (up to half a limb in one frame). The push is eased (rate 20); such frames about halved.
   - Tools from this: with Debug on the log says why a grab or the move over the top was refused, and a file
     `sight.go` in the mod's folder also writes `rock_profile.txt`, a cut through the rock in front of a climbing
     character, as the climbing sees it and as the game's simple shapes have it. Scenes 4 and 5 of the prototype are

@@ -219,7 +219,7 @@ namespace hold
         V w, n, off, tip;   // world: the place, the rock's normal there, from the place to the wrist or ankle, from there to the tip
         int id = 0;
     };
-    struct Swing { Hold from, goal; V to; double t = 0, dur = 1; bool has_dir = false; double dir[2]{}; bool fixed = false; double over = -1; };
+    struct Swing { Hold from, goal; V to; double t = 0, dur = 1; bool has_dir = false; double dir[2]{}; bool fixed = false; double over = -1; V push{}; bool pushed = false; };
     struct Limb
     {
         int id = 0;
@@ -502,7 +502,7 @@ namespace hold
                     double d[2] = {q[0] - root[0], q[1] - root[1]}, D = std::hypot(d[0], d[1]);
                     if (D > rMax) q[0] = root[0] + (d[0] * rMax) / D, q[1] = root[1] + (d[1] * rMax) / D;
                     if (isHand(l)) q[1] = std::max(q[1], body[1] + rig.torso - 0.15 * A);
-                    else q[1] = std::min(q[1], root[1] - 0.3 * G);
+                    else q[1] = std::min({q[1], root[1] - 0.3 * G, edge ? -0.3 * G : 1e9});      // at an edge also below where the hips are now: the body slows there and doesn't get where it was going, and the foot ended up at hip height
                 }
             };
             legal(p);
@@ -721,7 +721,7 @@ namespace hold
                     if (rest > 0.5 || P.holds >= 0.5) return true;
                     const Hold to = pickHold(l, dir, air);
                     // up past a ledge: one big step with a foot, not a few small ones, and never higher than a hand
-                    if (!isHand(l) && edge && dir[1] > 0.3 && (len(sub(to.w, limbs[l].hold.w)) < 0.6 * G || to.w[1] > under())) return false;
+                    if (!isHand(l) && edge && dir[1] > 0.3 && (len(sub(to.w, limbs[l].hold.w)) < 0.4 * G || to.w[1] > under())) return false;
                     return gain[l] > P.minStep * A * ramp(0.2, 0.7, std::abs(dir[1]));
                 };
                 // near a ledge: rather than bring a foot up close under the hands, a hand that can goes up first
@@ -858,7 +858,10 @@ namespace hold
                 // passing the shoulder, a hand stays close to the rock: lifted there, the arm would fold flat
                 V sh = pose.limbs[m.id].root;
                 double near_ = isHand(m.id) ? mix(0.3, 1, ramp(0.2, 0.7, std::hypot(here[0] - sh[0], here[1] - sh[1]) / A)) : 1;
+                const V raw = p;
                 for (int i = 0; i < 3; i++) { Spot c = wall->at(p); if (c.d < off * near_) p = add(p, mul(c.n, off * near_ - c.d)); }   // at least that far off the rock
+                // (round a sharp corner the nearest rock changes from one face to the other between two frames, and the hand or foot jumped a third of a limb: eased)
+                w.push = w.pushed ? lerp(w.push, sub(p, raw), decay(20, dt)) : sub(p, raw); w.pushed = true; p = add(raw, w.push);
                 m.pos = toLocal(p);
                 m.off = dirL(lerp(w.from.off, w.goal.off, e));
                 m.tip = dirL(lerp(w.from.tip, w.goal.tip, e));
