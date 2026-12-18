@@ -30,6 +30,26 @@ To uninstall, delete the `FreeClimb` folder in `DS\Binaries\Win64\ue4ss\Mods` an
 - **Uses the game's stamina.** Climbing costs what the game itself lists for climbing: nothing while hanging still.
 - **Adjustable while you play.** Speed, stride, posture and more in a text file that's re-read when you save it.
 
+## Worked out on a model outside the game
+
+Most of the climbing is developed and tuned in a browser page, not in the game. The page runs the same climbing code as the
+mod, on a stand-in body with each character's real bone lengths, on walls built to test one thing at a time. A change is tried
+there in seconds, measured over all characters, and only then built into the mod. The two are kept line by line the same, and
+tests compare them to a fraction of a millimetre.
+
+The clips below are recorded from that page ([`prototype/`](prototype)). Blue is the left side, orange the right; the rings
+show where a hand or foot is about to go.
+
+| | |
+| --- | --- |
+| **A vertical wall**: up, sideways, diagonally<br>![Climbing a vertical wall](docs/preview/wall.gif) | **An overhang** of 125 degrees, seen from the side<br>![Climbing an overhang](docs/preview/overhang.gif) |
+| **Around corners**<br>![Climbing around corners](docs/preview/corners.gif) | **Past a ledge** in the middle of a wall<br>![Climbing past a ledge](docs/preview/ledge.gif) |
+| **Over the top** onto level ground<br>![Climbing over the top](docs/preview/top.gif) | **The jump**: up, then sideways<br>![The climbing jump](docs/preview/jump.gif) |
+| **The jump on an overhang**: the body hangs from the hands and swings in<br>![The climbing jump on an overhang](docs/preview/jumpoverhang.gif) | **A jump that reaches the top** catches the edge and goes on over<br>![A jump that catches the top edge](docs/preview/jumptop.gif) |
+| **A small character** on a 75 degree slope: same code, the character's own proportions<br>![A small character on a slope](docs/preview/small.gif) | |
+
+To try it yourself: `python -m http.server --directory prototype`, then open the address it prints.
+
 ## Controls
 
 | Do this | Keyboard | Controller |

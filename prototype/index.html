@@ -179,7 +179,9 @@ function setCamera() {
 }
 const LIGHT = norm([-0.45, 0.6, 0.66]);
 function drawWall() {
-  const size = C.G + C.rig.torso, s = 13 * Math.max(1, zoom * 0.9), nx = Math.ceil((size * 1.9 * zoom) / s) + 4, ny = Math.ceil((size * 1.6 * zoom) / s) + 4;
+  // (seen from the side or from above, more of the rock is in view: on top of a wall the ground used to end in the picture)
+  const wide = 1.2 + 0.7 * Math.abs(Math.sin(yaw)) + 0.6 * Math.abs(pitch);
+  const size = C.G + C.rig.torso, s = 13 * Math.max(1, zoom * 0.9), nx = Math.ceil((size * 1.9 * zoom * wide) / s) + 4, ny = Math.ceil((size * 1.6 * zoom * wide) / s) + 4;
   // along the wall's line (up it, or sideways for corners) and across it
   const above = C.wall.above, along = C.wall.at(C.toWorld([0, above ? 0 : 0.25 * size, 0])).s, across = cam.at[above ? 1 : 0];
   const i0 = Math.floor((above ? along : across) / s) - nx, j0 = Math.floor((above ? across : along) / s) - ny, pts = [], quads = [];
