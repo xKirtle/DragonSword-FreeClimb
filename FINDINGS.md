@@ -772,6 +772,10 @@ pose hides the animation.
     mode (Custom, 9) on the way to Walking changed nothing. Now that montage is stopped as it starts, in the 0.4 s after the mod
     has stood the character up (`StandQuiet`; 2 stops whatever starts then, `StandQuietBlend` is the blend out). With `Debug` the
     log says what the game plays in the 1.5 s after any climb ("after the climb, ...").
+  - **The game's own vault in the middle of a climb.** Near the top of a low rock the game started its vault
+    (`UDsVaultingComponent`): it took the movement mode ("climb ended: the game changed the movement mode"), played
+    `ch_<name>_parkour_fail_ani`, and the character fell. The component's `UseParkour` is now false while the mod climbs and put
+    back after (`NoVault`). Seen to work in game with Roxy; the vault works as before when not climbing.
   - **A jump that would go on over the top** (the walk along the rock that finds the landing place reaches level ground). It used to
     land with the climber put down just under the edge. Put down there, its hands are laid well in on the level rock and the body is
     pulled flat against the wall: hips 5 cm from the rock, elbows inside it. Sometimes it then took 3 seconds to begin the move over

@@ -111,6 +111,7 @@ namespace
         {"DiagRoll", 0},           // degrees the body rolls toward a diagonal (0: blend gaits instead)
         {"DiagRollRate", 6},       // how fast it rolls (1/s)
         {"DiagRollSign", 1},       // flips the roll direction (engine convention check)
+        {"NoVault", 1},            // 1: the game's own vault over a low edge is off while climbing
         {"StandQuiet", 1},         // 1: stop the game's landing animation after the move over the top (2: whatever it plays then)
         {"StandQuietBlend", 0.1},  // s it blends out over
         {"RegrabDelay", 0.5},      // s after letting go before grabbing again
@@ -3100,7 +3101,7 @@ namespace
             g_stood = 0;
             if (CFG(Debug) != 0) log("after the climb: stopped the game's landing, " + narrow(name));
         }
-        if (name == AF.played) return;
+        if (name == AF.played || CFG(Debug) == 0) return;
         AF.played = name;
         char buf[60];
         snprintf(buf, sizeof buf, "after the climb, %.2f s: the game plays ", 1.5 - AF.left);
@@ -3128,6 +3129,30 @@ namespace
         if (!A0.on) A0.cmc = FWeakObjectPtr(f.cmc), A0.on = true, A0.normal = a;
         else if (a != 0) A0.normal = a;                 // the game has set it since
         a = 0;
+    }
+
+    // ------------------------------------------------------------------ no vault of the game's own in the middle of a climb
+    // Near a low edge the game starts its own vault (UDsVaultingComponent): it takes the movement mode, which ends the climb, then
+    // fails ("parkour_fail") and the character falls. Its switch is off while the mod climbs.
+    struct { FWeakObjectPtr comp; int use = -1; bool on = false, was = true; } VA;
+    auto vault_stop() -> void
+    {
+        if (!VA.on) return;
+        VA.on = false;
+        if (UObject* o = VA.comp.Get(); o && VA.use >= 0 && !at<bool>(o, VA.use)) at<bool>(o, VA.use) = VA.was;
+    }
+    auto vault_tick(Frame& f) -> void
+    {
+        if (C.state == State::Idle || CFG(NoVault) == 0) return vault_stop();
+        int o = offset_ci(f.ch->GetClassPrivate(), STR("VaultingComponent"));
+        UObject* v = o >= 0 ? at<UObject*>(f.ch, o) : nullptr;
+        if (VA.on && VA.comp.Get() != v) vault_stop();
+        if (!v || VA.on) return;
+        VA.use = offset_ci(v->GetClassPrivate(), STR("UseParkour"));
+        if (VA.use < 0) return;
+        VA.comp = FWeakObjectPtr(v), VA.on = true, VA.was = at<bool>(v, VA.use);
+        at<bool>(v, VA.use) = false;
+        if (CFG(Debug) != 0) log(std::string("the game's vault: off while climbing (it was ") + (VA.was ? "on)" : "off)"));
     }
 
     // ------------------------------------------------------------------ what the game's own pose does under the climb (debug)
@@ -3188,6 +3213,7 @@ namespace
     {
         cloth_stop();
         still_stop();
+        vault_stop();
         UObject* old = C.ref.Get();
         if (C.state != State::Idle)
         {
@@ -3380,6 +3406,7 @@ namespace
         sheathe(f, dt);
         cloth_tick(f, dt);
         still_tick(f);
+        vault_tick(f);
         under_tick(f);
         ik_tick(f);
         ik_climb(f, dt);
