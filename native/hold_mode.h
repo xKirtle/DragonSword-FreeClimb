@@ -378,6 +378,7 @@ auto options() -> std::vector<Option>&
         hold::Params normal;
         for (auto& s : hold::SETTINGS) v.push_back({s.name, &(g_hold.*s.value), normal.*s.value, s.min, s.max, s.group, s.help});
         v.push_back({"ClimbInvisible", &setting("ClimbInvisible"), 0, 0, 1, "Wall", "0 = climb only what can be seen, 1 = also invisible walls and the rough outlines around objects, as before v0.85"});
+        v.push_back({"GrabByWalking", &setting("GrabByWalking"), 0, 0, 1, "Wall", "0 = grab a wall only by jumping at it, 1 = walking into it grabs it too, as before v0.89"});
         v.push_back({"GrabWhileBusy", &setting("GrabWhileBusy"), 0, 0, 1, "Wall", "1 = grab walls also while pushing, carrying or escorting"});
         v.push_back({"ClothGravity", &setting("ClothGravity"), 30000, 0, 100000, "Cloth", "How strongly capes and coats hang down while climbing. 0 = leave cloth as the game has it"});
         v.push_back({"ClothAway", &setting("ClothAway"), 0.5, 0, 2, "Cloth", "How far from the wall they hang. 0 = straight down, 0.5 = 27 degrees off"});

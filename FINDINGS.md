@@ -162,7 +162,9 @@ found by name. The only byte pattern is the stamina hook (section 2).
 ### Grabbing
 
 - **In the air:** jump into a wall.
-- **From the ground:** push into it for `AttachDelay` (0.2 s), within `ReachDistance` (45 cm) past the capsule.
+- **From the ground:** push into it for `AttachDelay` (0.2 s), within `ReachDistance` (45 cm) past the capsule. Only with
+  `GrabByWalking = 1` since v0.89: running into a wall by chance started climbs nobody meant (the user). With 0 the
+  checks still run, and the log says when a wall would have been taken (`only by jumping at it`).
 - **Head-height check:** the wall must also be there at head height, so low obstacles stay with the game's own
   vaulting. On a slope that leans back, the head check reaches further by how much the slope leans back over that
   height; without that, 50–60° slopes were mistaken for low obstacles.

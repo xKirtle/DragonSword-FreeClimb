@@ -72,7 +72,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.88"
+#define FREECLIMB_VERSION "0.89"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -107,6 +107,7 @@ namespace
         {"StandQuietBlend", 0.1},  // s it blends out over
         {"RegrabDelay", 0.5},      // s after letting go before grabbing again
         {"ClimbInvisible", 0},     // 1: also climb what isn't drawn (sight.h); in settings.txt
+        {"GrabByWalking", 0},      // 1: walking into a wall grabs it too; 0: only jumping at it does (v0.89)
         {"GrabWhileBusy", 0},      // 1: grab walls also while pushing, carrying or escorting (to see what was grabbed then)
         {"UphillLimit", 0.35},     // a slope where the game cuts uphill walking speed to this or less is climbable
         {"StaminaMode", 1},        // 0 free, 1 climbing costs stamina (the game's CLIMB rows, see state_hook)
@@ -1452,6 +1453,14 @@ namespace
             }
         }
         if (stamina_left(f.st) < CFG(StaminaToStart)) return;
+        // Walking into a wall starts a climb only if asked: run into one by chance and you'd be on it. Jumping at it does.
+        // (after the checks above, so the log still says why a wall pushed into on foot wouldn't be taken)
+        if (!airborne && CFG(GrabByWalking) == 0)
+        {
+            if (CFG(Debug) != 0 && said >= 0.5) said = 0, log("no grab: this wall would be taken, but only by jumping at it (GrabByWalking = 0)");
+            C.hold = 0;
+            return;
+        }
         bool holds = hold_ready(f);
         if (holds) hold_look(f.ch, f.loc, 2.5);   // the rock, before it's needed
         if (!airborne)

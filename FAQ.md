@@ -25,6 +25,10 @@ A few things are left unclimbable on purpose:
 - Overhangs steeper than 140 degrees.
 - Low obstacles. Those are left to the game's own vault.
 
+**How do I start climbing?**
+Jump at a wall. Walking into one doesn't grab it, so you won't end up on a wall by running into it. If you'd rather
+walk into walls to climb them, as before v0.89, set `GrabByWalking = 1` in `settings.txt`.
+
 **My character stopped and just hangs there.**
 The rock ahead is steeper than the limit, or there is no place to hold. Go sideways or back down, or jump. Hanging costs
 no stamina.
