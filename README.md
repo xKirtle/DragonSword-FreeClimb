@@ -92,6 +92,7 @@ while you climb. Delete the file to go back to the normal values.
 | `HipsFromWall` | 0.55 | how far the hips stay from the wall, in leg lengths |
 | `SteepestClimbable` | 140 | degrees from level ground; 90 is vertical, more is an overhang |
 | `ClimbInvisible` | 0 | 1 also climbs invisible walls and the rough outlines around objects, as before v0.85 |
+| `GrabWhileBusy` | 0 | 1 also grabs walls while pushing or carrying an object, as before v0.86 |
 | `HoldClimbing` | 1 | 0 brings back the older, animation-led climbing |
 | `ClothGravity` | 30000 | how strongly capes and coats hang down while climbing; 0 leaves them as the game has them |
 | `ClothCalm` | 0 | how quickly swinging cloth settles; 5 is calmer, 20 hardly swings |

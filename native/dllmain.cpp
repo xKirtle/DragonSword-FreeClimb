@@ -71,7 +71,7 @@ using namespace RC::Unreal;
 namespace
 {
     // ------------------------------------------------------------------ settings (FC_Set / FC_Get)
-#define FREECLIMB_VERSION "0.85"
+#define FREECLIMB_VERSION "0.86"
     constexpr const char* kVersion = FREECLIMB_VERSION;
     struct Setting
     {
@@ -116,6 +116,7 @@ namespace
         {"StandQuietBlend", 0.1},  // s it blends out over
         {"RegrabDelay", 0.5},      // s after letting go before grabbing again
         {"ClimbInvisible", 0},     // 1: also climb what isn't drawn (sight.h); in settings.txt
+        {"GrabWhileBusy", 0},      // 1: grab walls also while pushing, carrying or escorting (to see what was grabbed then)
         {"UphillLimit", 0.35},     // a slope where the game cuts uphill walking speed to this or less is climbable
         {"StaminaMode", 1},        // 0 free, 1 climbing costs stamina (the game's CLIMB rows, see state_hook)
         // The server charges climbing from CharacterStaminaData.xml (CLIMB 8/s, CLIMB_STAND 0, CLIMB_JUMP 16 once);
@@ -1726,6 +1727,20 @@ namespace
     // the wall limit are climbed.
     auto floor_ok(const Hit& h) -> bool { return h.hit && h.normal.z >= g_max_wall_z + 0.04; }
 
+    // Pushing a crate, carrying something, escorting: the game's own interactions (the anim instance's ActionState,
+    // DENM_ActionState 12 to 17). Pushing a crate is walking into it, which is also how a wall is grabbed.
+    auto interacting(UObject* ch) -> int
+    {
+        static UClass* cls{};
+        static int off = -1;
+        UObject* a = anim_instance(ch);
+        if (!a) return 0;
+        if (a->GetClassPrivate() != cls) cls = a->GetClassPrivate(), off = offset_in(cls, STR("ActionState"));
+        if (off < 0) return 0;
+        const uint8_t v = at<uint8_t>(a, off);
+        return v >= 12 && v <= 17 ? v : 0;
+    }
+
     auto try_attach(Frame& f, double dt) -> void
     {
         uint8_t mode = at<uint8_t>(f.cmc, G.cmc_mode);
@@ -1741,16 +1756,9 @@ namespace
         // (Debug: why a wall that is pushed into isn't taken, twice a second at most)
         static double said = 0;
         said += dt;
-        auto no = [&](const char* what, const Hit& x) {
-            if (CFG(Debug) == 0 || said < 0.5) return;
-            said = 0;
-            char b[256];
-            std::snprintf(b, sizeof b, "no grab (%s): %s, normal %.2f,%.2f,%.2f, %.0f cm off, pushing into it %.2f; reach %.0f, mode %u/%u", what,
-                          x.hit ? "hit" : "nothing there", x.normal.x, x.normal.y, x.normal.z, x.hit ? len(x.point - f.loc) : 0.0,
-                          x.hit ? dot(f.wish, -flat(x.normal)) : 0.0, reach, mode, custom);
-            log(b);
-            // and what is there at three heights: as the climbing sees it, and as the game's simple shapes have it
-            std::string more = "no grab: ";
+        // what is there at three heights: as the climbing sees it, and as the game's simple shapes have it
+        auto around = [&] {
+            std::string more;
             for (double z : {f.half_height * 0.9, f.half_height * 0.3, -(f.half_height - f.radius)})
             {
                 const V3 a = f.loc + kUp * z, to = a + f.wish * 250;
@@ -1759,9 +1767,26 @@ namespace
                 std::snprintf(c, sizeof c, "at %+.0f seen %.0f cm nz %.2f, simple %.0f cm nz %.2f; ", z, s.hit ? len(s.point - a) : -1.0, s.normal.z, t.hit ? len(t.point - a) : -1.0, t.normal.z);
                 more += c;
             }
-            log(more.c_str());
+            return more;
+        };
+        auto no = [&](const char* what, const Hit& x) {
+            if (CFG(Debug) == 0 || said < 0.5) return;
+            said = 0;
+            char b[256];
+            std::snprintf(b, sizeof b, "no grab (%s): %s, normal %.2f,%.2f,%.2f, %.0f cm off, pushing into it %.2f; reach %.0f, mode %u/%u", what,
+                          x.hit ? "hit" : "nothing there", x.normal.x, x.normal.y, x.normal.z, x.hit ? len(x.point - f.loc) : 0.0,
+                          x.hit ? dot(f.wish, -flat(x.normal)) : 0.0, reach, mode, custom);
+            log(b);
+            log("no grab: " + around());
         };
         g_last_wish = f.wish;
+        const int busy = interacting(f.ch);
+        if (busy && CFG(GrabWhileBusy) == 0)
+        {
+            if (CFG(Debug) != 0 && said >= 0.5) said = 0, log("no grab: the game's own interaction is on (pushing, carrying or escorting), state " + std::to_string(busy));
+            C.hold = 0;
+            return;
+        }
         // Standing on a slope too steep to walk up, and pushing uphill: climb the slope itself.
         Hit under = mode == MOVE_Walking ? see(f.ch, f.loc, f.loc - kUp * (f.half_height + 30)) : Hit{};
         if (wall_ok(under) && dot(f.wish, -flat(under.normal)) >= 0.6)
@@ -1843,6 +1868,12 @@ namespace
             set_climb_state(f.st, f.ch, kActionClimbStand);
             g_roll = 0;
             if (CFG(Debug) != 0) log(airborne ? "grabbed a wall in the air" : "started climbing from the ground");
+            if (CFG(Debug) != 0 && busy)
+            {
+                char b[200];
+                std::snprintf(b, sizeof b, "grabbed during the game's interaction %d: the wall %.0f cm off, normal %.2f,%.2f,%.2f; ", busy, len(h.point - f.loc), h.normal.x, h.normal.y, h.normal.z);
+                log(b + around());
+            }
             return;
         }
         C.state = State::Climbing;

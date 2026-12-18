@@ -4,7 +4,7 @@ Free Climb lets the player character climb walls and steep slopes on foot, witho
 stamina. This is the full record of what was learned building it: how stamina was made to behave, how the climbing
 works, and how the animation and IK are done, including the dead ends.
 
-Current state (2026-12-17): **v0.85**. Hold-based climbing (section 11): hands and feet stay where they were put, and
+Current state (2026-12-18): **v0.86**. Hold-based climbing (section 11): hands and feet stay where they were put, and
 everything about the motion can be set in `settings.txt`. The older animation-led climbing of v0.61 is still there
 (`HoldClimbing = 0`). Tested in game on Othello, Dana and Roxy (the cloth on
 Lute, Cerese and Othello); the other characters only offline.
@@ -572,6 +572,12 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     the chest and further from the feet: past the reach of 81 at both heights looked at, so the head hit it and she
     bounced off (from the base it worked). The grab now also looks at head height, and takes that only where the
     rock leans over (normal z under -0.2), so not a lintel or a beam. Seen working in game.
+  - *Pushing an object started a climb (v0.86).* Pushing is walking into the thing, which is also how a wall is
+    grabbed. The game's push mode isn't an action state (`EActionStateType`): it is the anim instance's `ActionState`
+    (`DENM_ActionState`: 12 pushing a prop, 13 to 16 carrying one, 17 escorting; pushing showed 12 and 13 in the log).
+    The grab is off while it is any of those. `GrabWhileBusy = 1` turns that off again, and the log then says what
+    was grabbed. What it was the first time isn't known (not seen again; a moving pillar, the user thinks). Things
+    that move are never climbed anyway: the climbing looks only at what never moves.
   - *A face whose collision stands 58 cm in front of the drawn stone* (same structure, 18 Dec 2026): seen 94 cm,
     simple 36 cm at all three heights. The drawn wall is out of reach and the capsule can't get nearer. Left
     unclimbable on purpose: better not to climb than to hold on to something invisible. A middle way if it comes up
