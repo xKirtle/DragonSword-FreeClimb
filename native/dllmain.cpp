@@ -514,6 +514,7 @@ namespace
     auto narrow(const std::wstring& w) -> std::string;
     #include "sight.h"
     bool g_sight_go = false, g_sight_there = false;
+    V3 g_last_wish{};                                       // the way last pushed while not climbing: the rock recorder looks that way
     V3 g_sight_from;
 
     auto location(UObject* actor) -> V3
@@ -1748,7 +1749,19 @@ namespace
                           x.hit ? "hit" : "nothing there", x.normal.x, x.normal.y, x.normal.z, x.hit ? len(x.point - f.loc) : 0.0,
                           x.hit ? dot(f.wish, -flat(x.normal)) : 0.0, reach, mode, custom);
             log(b);
+            // and what is there at three heights: as the climbing sees it, and as the game's simple shapes have it
+            std::string more = "no grab: ";
+            for (double z : {f.half_height * 0.9, f.half_height * 0.3, -(f.half_height - f.radius)})
+            {
+                const V3 a = f.loc + kUp * z, to = a + f.wish * 250;
+                const Hit s = see(f.ch, a, to), t = trace(f.ch, a, to);
+                char c[160];
+                std::snprintf(c, sizeof c, "at %+.0f seen %.0f cm nz %.2f, simple %.0f cm nz %.2f; ", z, s.hit ? len(s.point - a) : -1.0, s.normal.z, t.hit ? len(t.point - a) : -1.0, t.normal.z);
+                more += c;
+            }
+            log(more.c_str());
         };
+        g_last_wish = f.wish;
         // Standing on a slope too steep to walk up, and pushing uphill: climb the slope itself.
         Hit under = mode == MOVE_Walking ? see(f.ch, f.loc, f.loc - kUp * (f.half_height + 30)) : Hit{};
         if (wall_ok(under) && dot(f.wish, -flat(under.normal)) >= 0.6)
@@ -2879,8 +2892,8 @@ namespace
     // in, each as the climbing sees it and as the game's simple shapes have it. For rebuilding a place in the prototype.
     auto rock_profile(UObject* ch, const V3& at_) -> void
     {
-        V3 in = C.state != State::Idle ? -flat(C.normal) : V3{};
-        if (len(in) < 0.1) return log("profile: only while climbing");
+        V3 in = C.state != State::Idle ? -flat(C.normal) : flat(g_last_wish);                // not climbing: the way last pushed
+        if (len(in) < 0.1) return log("profile: only while climbing, or after pushing some way on foot");
         in = norm(in);
         FILE* fh = _wfopen((mod_dir() + L"\\rock_profile.txt").c_str(), L"w");
         if (!fh) return;

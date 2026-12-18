@@ -558,10 +558,20 @@ proportions of any character climbs a bumpy wall. It exists to judge the motion 
     on the lip near hip height stays: the wall below is out of a leg's reach once the hips are round the lip.
     The blink: a swinging hand or foot is pushed off the nearest rock, and at a sharp corner the nearest face changes
     between two frames (up to half a limb in one frame). The push is eased (rate 20); such frames about halved.
-  - Tools from this: with Debug on the log says why a grab or the move over the top was refused, and a file
-    `sight.go` in the mod's folder also writes `rock_profile.txt`, a cut through the rock in front of a climbing
-    character, as the climbing sees it and as the game's simple shapes have it. Scenes 4 and 5 of the prototype are
-    built from two such cuts.
+  - **Tools from this, for a wall that won't be grabbed or a top that won't be climbed** (all need `Debug = 1`):
+    - The log says which check refused a grab (`no grab (at the chest)` and so on, twice a second while pushing),
+      followed by what is in front of the character at head, chest and foot height: the distance and the normal's z
+      as the climbing sees it (`seen`, only what is drawn) and as the game's collision has it (`simple`).
+      `seen` further than `simple`: the collision stands in front of the drawn wall. Near at the head and far at the
+      chest: an overhang. Near at the feet only: a wall that leans back.
+    - Once a second while climbing, why the move over the top hasn't started.
+    - An empty file `sight.go` in the mod's folder lists the components the climbing refuses nearby and writes
+      `rock_profile.txt`: a cut through the rock in front of the character, every 5 cm, seen and simple. Climbing, it
+      looks into the wall; on foot, the way last pushed. Scenes 4 and 5 of the prototype are built from two such cuts.
+  - *A face whose collision stands 58 cm in front of the drawn stone* (same structure, 18 Dec 2026): seen 94 cm,
+    simple 36 cm at all three heights. The drawn wall is out of reach and the capsule can't get nearer. Left
+    unclimbable on purpose: better not to climb than to hold on to something invisible. A middle way if it comes up
+    often: take the collision for the wall where the drawn surface of the same component is close behind it.
 - **Holds belong to the world, not to the body's frame.** The frame turns with the rock around the body (5/s), and
   holds, swing targets and the angle of each planted hand and foot are brought into it every step (`follow()`).
 - **The only question asked of the rock is `wall.at(p)`**: how far is p from it, and which way is out (in the mod, a
